@@ -1,0 +1,7 @@
+numpy
+scipy
+asyncua
+do-mpc==5.1.2
+gekko==1.3.3
+sippy-unipi==1.0.1
+control==0.10.2

@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Process · APC tool</title>
+<script>document.documentElement.dataset.theme=(()=>{try{return localStorage.getItem("apc-theme")||"dark"}catch(e){return "dark"}})()</script>
+<link rel="stylesheet" href="/web/style.css">
+</head>
+<body class="fit process-page">
+<header class="top" id="top"></header>
+<main class="pr">
+  <div class="pr-side">
+    <section class="card" aria-labelledby="c-h">
+      <header><h2 id="c-h">Connection</h2></header>
+      <form class="body pr-conn" id="conn">
+        <label for="ep">OPC UA server endpoint</label>
+        <input id="ep" autocomplete="off" spellcheck="false" placeholder="opc.tcp://host:4840/path/">
+        <div class="pr-row"><button class="btn primary" id="go" type="submit">Connect</button>
+          <button class="btn" id="stop" type="button">Disconnect</button></div>
+        <p class="pr-status" role="status" aria-live="polite"><span class="dot" id="c-dot"></span><span id="c-text">Not connected.</span></p>
+        <p class="note">Reads every tag about once a second. Setpoints can be written only when the process allows it (for the flow reactor: Control mode Remote on its overview).</p>
+      </form>
+    </section>
+    <section class="card" aria-labelledby="r-h">
+      <header><h2 id="r-h">Recording</h2></header>
+      <div class="body">
+        <dl class="pr-dl" id="rec"><div><dt>Samples</dt><dd>—</dd></div></dl>
+        <div class="pr-row"><button class="btn primary" id="to-mod" type="button" title="Load the recording into the Modeling Workbench as its dataset">Use in Modeling</button>
+          <a class="btn" id="dl" href="/api/process/recording.csv" download>Download CSV</a>
+          <button class="btn" id="clr" type="button">Clear</button></div>
+        <p class="note" id="rec-note" role="status" aria-live="polite">Every numeric tag is recorded while connected, with the process's own timestamps.</p>
+      </div>
+    </section>
+  </div>
+  <section class="card pr-tags" aria-labelledby="t-h">
+    <header><h2 id="t-h">Tags</h2><span class="hint" id="t-hint">Connect to see the process's tags</span>
+      <span class="right pr-msg" id="w-msg" role="status" aria-live="polite"></span></header>
+    <div class="pr-scroll"><table class="pr-table">
+      <thead><tr><th>Tag</th><th class="r">Value</th><th>Unit</th><th>Range</th><th>Time</th><th>Write</th></tr></thead>
+      <tbody id="tags"><tr><td colspan="6" class="empty">No tags yet. Enter the server endpoint on the left and press Connect.</td></tr></tbody>
+    </table></div>
+  </section>
+</main>
+<script type="module">
+import { LOGO } from "/web/logo.js";
+import { siteNav, themeButton, wireTheme } from "/web/theme.js";
+document.getElementById("top").innerHTML = `
+  <a class="brand" href="/" title="Home">${LOGO}<div><div class="name">APC tool</div><div class="sub">Process connection</div></div></a>
+  <span class="spacer"></span>${siteNav("process")}${themeButton()}`;
+wireTheme();
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  let j = {}; try { j = await r.json(); } catch (e) { /* empty */ }
+  if (!r.ok) throw new Error(j.error || `Request failed (${r.status})`);
+  return j;
+}
+const KEY = "apc-endpoint", DEFAULT_EP = "opc.tcp://localhost:4840/flowreactor/";
+let epTouched = false;
+$("ep").value = (() => { try { return localStorage.getItem(KEY) || DEFAULT_EP; } catch (e) { return DEFAULT_EP; } })();
+$("ep").addEventListener("input", () => { epTouched = true; });
+
+$("conn").addEventListener("submit", async e => {
+  e.preventDefault();
+  const ep = $("ep").value.trim();
+  try { await post("/api/process/connect", { endpoint: ep }); try { localStorage.setItem(KEY, ep); } catch (x) { /* fine */ } epTouched = false; }
+  catch (err) { say($("c-text"), err.message); $("c-dot").className = "dot bad"; }
+  refresh();
+});
+$("stop").onclick = async () => { await post("/api/process/disconnect"); refresh(); };
+$("clr").onclick = async () => { await post("/api/process/recording/clear"); recNote("Recording cleared."); refresh(); };
+$("to-mod").onclick = async () => {
+  try { const r = await post("/api/process/recording/to-modeling"); recNote(`Loaded into Modeling: ${r.dataset.rows ?? ""} samples. Open Modeling to fit a model.`, "ok", true); }
+  catch (err) { recNote(err.message, "err"); }
+};
+function say(el, t) { el.textContent = t; }
+function recNote(t, kind = "", link = false) {
+  const n = $("rec-note"); n.className = "note " + kind;
+  n.innerHTML = esc(t) + (link ? ' <a href="/modeling">Open Modeling</a>' : "");
+}
+
+const fmtV = v => v === null || v === undefined ? "—" : typeof v === "boolean" ? (v ? "True" : "False")
+  : typeof v === "number" ? (Math.abs(v) >= 1e5 || (v !== 0 && Math.abs(v) < 1e-3) ? v.toExponential(3) : +v.toFixed(Math.abs(v) >= 100 ? 2 : 4) + "") : String(v);
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], p2 = n => String(n).padStart(2, "0");
+const fmtT = ts => { if (!ts) return "—"; const d = new Date(ts * 1000); return `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`; };
+const fmtDT = ts => { const d = new Date(ts * 1000); return `${d.getDate()} ${MON[d.getMonth()]} ${fmtT(ts)}`; };
+const span = s => s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`;
+
+let tagKey = "", tagById = {};
+function buildTags(tags) {
+  tagById = Object.fromEntries(tags.map(t => [t.id, t]));
+  const groups = {};
+  for (const t of tags) (groups[t.folder || "(top)"] ||= []).push(t);
+  $("tags").innerHTML = Object.entries(groups).map(([g, list]) => `<tr class="grp"><th colspan="6">${esc(g)}</th></tr>` + list.map(t => `
+    <tr data-id="${esc(t.id)}">
+      <td class="tag"><b title="${esc(t.id)}">${esc(t.name)}</b>${t.desc ? `<small>${esc(t.desc)}</small>` : ""}</td>
+      <td class="r num v">—</td><td>${esc(t.unit)}</td>
+      <td class="num">${t.lo !== null && t.hi !== null ? `${fmtV(t.lo)} – ${fmtV(t.hi)}` : ""}</td><td class="num ts">—</td>
+      <td>${t.writable ? `<form class="pr-w"><input aria-label="New value for ${esc(t.name)}" inputmode="${t.numeric ? "decimal" : "text"}" autocomplete="off"><button class="btn small" type="submit">Set</button></form>` : `<span class="ro">Read only</span>`}</td>
+    </tr>`).join("")).join("");
+  $("tags").querySelectorAll("form.pr-w").forEach(f => f.addEventListener("submit", async e => {
+    e.preventDefault();
+    const id = f.closest("tr").dataset.id, t = tagById[id], inp = f.querySelector("input"), raw = inp.value.trim();
+    if (raw === "") { inp.classList.add("bad"); wmsg("Type a value first.", "err"); return; }
+    if (t.numeric && (!isFinite(+raw.replace(",", ".")))) { inp.classList.add("bad"); wmsg(`Enter a number for ${t.name}.`, "err"); return; }
+    if (t.numeric && t.lo !== null && (+raw < t.lo || +raw > t.hi)) { inp.classList.add("bad"); wmsg(`${t.name} must be between ${t.lo} and ${t.hi} ${t.unit}.`, "err"); return; }
+    try { const r = await post("/api/process/write", { id, value: t.numeric ? raw.replace(",", ".") : raw });
+      inp.value = ""; inp.classList.remove("bad"); wmsg(`${t.name} set to ${fmtV(r.value)} ${t.unit}`, "ok"); }
+    catch (err) { inp.classList.add("bad"); wmsg(err.message, "err"); }
+  }));
+  $("tags").querySelectorAll("form.pr-w input").forEach(i => i.addEventListener("input", () => i.classList.remove("bad")));
+}
+let wTimer;
+function wmsg(t, kind) { const m = $("w-msg"); m.className = "right pr-msg " + (kind || ""); m.textContent = t; clearTimeout(wTimer); if (kind !== "err") wTimer = setTimeout(() => m.textContent = "", 6000); }
+
+const DOT = { connected: "ok", connecting: "warn", error: "bad" };
+async function refresh() {
+  let s;
+  try { s = await (await fetch("/api/process/state")).json(); }
+  catch (e) { $("c-dot").className = "dot bad"; say($("c-text"), "The APC tool's server isn't answering."); return; }
+  $("c-dot").className = "dot " + (DOT[s.status] || "");
+  say($("c-text"), s.message);
+  if (s.endpoint && !epTouched && document.activeElement !== $("ep")) $("ep").value = s.endpoint;
+  $("stop").disabled = s.status === "disconnected";
+  const key = s.tags.map(t => t.id).join("|");
+  if (key !== tagKey) {
+    tagKey = key;
+    if (s.tags.length) buildTags(s.tags);
+    else $("tags").innerHTML = `<tr><td colspan="6" class="empty">${s.status === "connecting" ? "Connecting…" : s.status === "error" ? "The server isn't reachable. Check it is running and the endpoint is right." : "No tags yet. Enter the server endpoint on the left and press Connect."}</td></tr>`;
+  }
+  $("t-hint").textContent = s.tags.length ? `${s.tags.length} tags${s.status === "connected" ? ", live" : ", last values (not connected)"}` : "Connect to see the process's tags";
+  for (const tr of $("tags").querySelectorAll("tr[data-id]")) {
+    const v = s.values[tr.dataset.id];
+    tr.querySelector(".v").textContent = v ? fmtV(v.v) : "—";
+    tr.querySelector(".ts").textContent = v ? fmtT(v.ts) : "—";
+    tr.classList.toggle("stale", s.status !== "connected");
+  }
+  const r = s.recording;
+  $("rec").innerHTML = [["Samples", r.rows > 1 ? `${r.rows.toLocaleString()} over ${span(r.span_s)}` : r.rows ? "1" : "None yet"],
+    ["Tags", r.tags || "—"], ["From", r.t0 ? fmtDT(r.t0) : "—"], ["To", r.t1 ? fmtDT(r.t1) : "—"]]
+    .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
+  $("to-mod").disabled = $("clr").disabled = !r.rows;
+  $("dl").classList.toggle("disabled", !r.rows); $("dl").setAttribute("aria-disabled", String(!r.rows));
+}
+$("dl").addEventListener("click", e => { if ($("dl").classList.contains("disabled")) e.preventDefault(); });
+refresh(); setInterval(refresh, 1000);
+</script>
+</body>
+</html>

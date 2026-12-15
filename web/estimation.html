@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>State estimation · APC tool</title>
+<script>document.documentElement.dataset.theme=(()=>{try{return localStorage.getItem("apc-theme")||"dark"}catch(e){return "dark"}})()</script>
+<link rel="stylesheet" href="/web/style.css">
+</head>
+<body class="home-page">
+<header class="top" id="top"></header>
+<main class="home one">
+  <section class="card home-card" aria-labelledby="h-se">
+    <h2 id="h-se">State estimation</h2>
+    <p>Build soft sensors and state estimators from plant data, the way Modeling builds control models. Not built yet.</p>
+    <dl class="home-status">
+      <div><dt>Soft sensors</dt><dd>Data-driven, hybrid (mechanistic plus data) and mechanistic</dd></div>
+      <div><dt>Estimators</dt><dd>Kalman filter, extended Kalman filter (EKF), moving horizon estimation (MHE)</dd></div>
+      <div><dt>Libraries</dt><dd>do-mpc (EKF, MHE) and GEKKO (MHE) are installed; others to be chosen</dd></div>
+    </dl>
+    <div class="home-actions"><a class="btn primary" href="/modeling">Open modeling</a><a class="btn" href="/process">Open process</a></div>
+  </section>
+</main>
+<script type="module">
+import { LOGO } from "/web/logo.js";
+import { siteNav, themeButton, wireTheme } from "/web/theme.js";
+document.getElementById("top").innerHTML = `
+  <a class="brand" href="/" title="Home">${LOGO}<div><div class="name">APC tool</div><div class="sub">Advanced process control</div></div></a>
+  <span class="spacer"></span>${siteNav("estimation")}${themeButton()}`;
+wireTheme();
+</script>
+</body>
+</html>

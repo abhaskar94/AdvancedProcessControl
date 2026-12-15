@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>APC tool</title>
+<script>document.documentElement.dataset.theme=(()=>{try{return localStorage.getItem("apc-theme")||"dark"}catch(e){return "dark"}})()</script>
+<link rel="stylesheet" href="/web/style.css">
+</head>
+<body class="home-page">
+<header class="top" id="top"></header>
+<main class="home">
+  <div class="home-hero"><span id="hero-logo"></span><div><h1>Advanced process control</h1><p>Connect to a process over OPC UA, build control models and state estimators</p></div></div>
+  <section class="card home-card" aria-labelledby="h-pr">
+    <h2 id="h-pr">Process</h2>
+    <p>Connect to any process with an OPC UA server: browse its tags, watch them live, write setpoints and record data.</p>
+    <dl class="home-status" id="s-pr"><div><dt>Connection</dt><dd>Checking…</dd></div></dl>
+    <div class="home-actions"><a class="btn primary" href="/process">Open process</a></div>
+  </section>
+  <section class="card home-card" aria-labelledby="h-mo">
+    <h2 id="h-mo">Modeling</h2>
+    <p>Build control models from process data: upload a CSV or use a recording, fit, compare and validate.</p>
+    <dl class="home-status" id="s-mo"><div><dt>Data</dt><dd>Checking…</dd></div></dl>
+    <div class="home-actions"><a class="btn primary" href="/modeling">Open modeling</a></div>
+  </section>
+  <section class="card home-card" aria-labelledby="h-se">
+    <h2 id="h-se">State estimation</h2>
+    <p>Build soft sensors and state estimators: data-driven, hybrid or mechanistic.</p>
+    <dl class="home-status"><div><dt>Estimators</dt><dd>Not built yet</dd></div></dl>
+    <div class="home-actions"><a class="btn primary" href="/estimation">Open state estimation</a></div>
+  </section>
+</main>
+<script type="module">
+import { LOGO } from "/web/logo.js";
+import { siteNav, themeButton, wireTheme } from "/web/theme.js";
+document.getElementById("top").innerHTML = `
+  <a class="brand" href="/" title="Home">${LOGO}<div><div class="name">APC tool</div><div class="sub">Advanced process control</div></div></a>
+  <span class="spacer"></span>${siteNav("home")}${themeButton()}`;
+wireTheme();
+document.getElementById("hero-logo").innerHTML = LOGO;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const rows = r => r.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join("");
+const DOT = { connected: "ok", connecting: "warn", error: "bad" };
+async function refresh() {
+  try {
+    const p = await (await fetch("/api/process/state")).json();
+    const rec = p.recording;
+    document.getElementById("s-pr").innerHTML = rows([
+      ["Connection", `<span class="dot ${DOT[p.status] || ""}"></span> ${p.status === "connected" ? "Connected" : p.status === "connecting" ? "Connecting…" : p.status === "error" ? "Not reachable" : "Not connected"}`],
+      ...(p.endpoint ? [["Server", esc(p.endpoint)]] : []),
+      ...(p.status === "connected" ? [["Tags", String(p.tags.length)], ["Recording", `${rec.rows} samples`]] : [])]);
+  } catch (e) { document.getElementById("s-pr").innerHTML = rows([["Connection", "Not available"]]); }
+  try {
+    const m = await (await fetch("/api/modeling/state")).json();
+    const r = m.result;
+    document.getElementById("s-mo").innerHTML = rows([
+      ["Data", m.dataset ? esc(m.dataset.name) : "None loaded"],
+      ["Model", r ? `${esc(r.library)} · ${esc(r.structure)}` : m.job?.state === "fitting" || m.job?.state === "searching" ? "Fitting…" : "None yet"]]);
+  } catch (e) { document.getElementById("s-mo").innerHTML = rows([["Data", "Not available"]]); }
+}
+refresh(); setInterval(refresh, 3000);
+</script>
+</body>
+</html>

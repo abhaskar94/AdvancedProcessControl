@@ -1,0 +1,9 @@
+# Private working notes (kept locally, not published)
+CLAUDE.md
+STATUS.md
+.claude/
+# Generated files and the local environment
+__pycache__/
+*.pyc
+.venv/
+logs/
