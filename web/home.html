@@ -10,25 +10,36 @@
 <body class="home-page">
 <header class="top" id="top"></header>
 <main class="home">
-  <div class="home-hero"><span id="hero-logo"></span><div><h1>Advanced process control</h1><p>Connect to a process over OPC UA, build control models and state estimators</p></div></div>
-  <section class="card home-card" aria-labelledby="h-pr">
-    <h2 id="h-pr">Process</h2>
-    <p>Connect to any process with an OPC UA server: browse its tags, watch them live, write setpoints and record data.</p>
-    <dl class="home-status" id="s-pr"><div><dt>Connection</dt><dd>Checking…</dd></div></dl>
-    <div class="home-actions"><a class="btn primary" href="/process">Open process</a></div>
-  </section>
-  <section class="card home-card" aria-labelledby="h-mo">
-    <h2 id="h-mo">Modeling</h2>
-    <p>Build control models from process data: upload a CSV or use a recording, fit, compare and validate.</p>
-    <dl class="home-status" id="s-mo"><div><dt>Data</dt><dd>Checking…</dd></div></dl>
-    <div class="home-actions"><a class="btn primary" href="/modeling">Open modeling</a></div>
-  </section>
-  <section class="card home-card" aria-labelledby="h-se">
-    <h2 id="h-se">State estimation</h2>
-    <p>Build soft sensors and state estimators: data-driven, hybrid or mechanistic.</p>
-    <dl class="home-status"><div><dt>Estimators</dt><dd>Not built yet</dd></div></dl>
-    <div class="home-actions"><a class="btn primary" href="/estimation">Open state estimation</a></div>
-  </section>
+  <div class="home-hero"><span id="hero-logo"></span><div><h1>Advanced process control</h1><p>Model predictive control over OPC UA</p></div></div>
+  <div class="stage-flow" id="flow" aria-label="Stages: Modeling and State estimation feed Simulation testing, which feeds Live control">
+    <div class="flow-col">
+      <section class="card home-card stage" id="st-mo" aria-labelledby="h-mo">
+        <h2 id="h-mo">Modeling</h2>
+        <p>System identification from process data.</p>
+        <dl class="home-status" id="s-mo"><div><dt>Data</dt><dd>Checking…</dd></div></dl>
+        <div class="home-actions"><a class="btn primary" href="/modeling">Open modeling</a></div>
+      </section>
+      <section class="card home-card stage" id="st-se" aria-labelledby="h-se">
+        <h2 id="h-se">State estimation</h2>
+        <p>Soft sensors and state estimators.</p>
+        <dl class="home-status"><div><dt>Estimators</dt><dd>Not built yet</dd></div></dl>
+        <div class="home-actions"><a class="btn primary" href="/estimation">Open state estimation</a></div>
+      </section>
+    </div>
+    <section class="card home-card stage" id="st-si" aria-labelledby="h-si">
+      <h2 id="h-si">Simulation testing</h2>
+      <p>Closed-loop tests against a process model.</p>
+      <dl class="home-status" id="s-si"><div><dt>Models</dt><dd>Checking…</dd></div></dl>
+      <div class="home-actions"><a class="btn primary" href="/simulation">Open simulation testing</a></div>
+    </section>
+    <section class="card home-card stage" id="st-li" aria-labelledby="h-li">
+      <h2 id="h-li">Live control</h2>
+      <p>Advisory and closed-loop control of the process.</p>
+      <dl class="home-status" id="s-pr"><div><dt>Process</dt><dd>Checking…</dd></div></dl>
+      <div class="home-actions"><a class="btn primary" href="/live">Open live control</a></div>
+    </section>
+    <svg class="flow-arrows" id="flow-arrows" aria-hidden="true"></svg>
+  </div>
 </main>
 <script type="module">
 import { LOGO } from "/web/logo.js";
@@ -43,13 +54,11 @@ const rows = r => r.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`
 const DOT = { connected: "ok", connecting: "warn", error: "bad" };
 async function refresh() {
   try {
-    const p = await (await fetch("/api/process/state")).json();
-    const rec = p.recording;
+    const [p, lv] = await Promise.all([fetch("/api/process/state").then(r => r.json()), fetch("/api/live/state?since=999999999").then(r => r.json())]);
     document.getElementById("s-pr").innerHTML = rows([
-      ["Connection", `<span class="dot ${DOT[p.status] || ""}"></span> ${p.status === "connected" ? "Connected" : p.status === "connecting" ? "Connecting…" : p.status === "error" ? "Not reachable" : "Not connected"}`],
-      ...(p.endpoint ? [["Server", esc(p.endpoint)]] : []),
-      ...(p.status === "connected" ? [["Tags", String(p.tags.length)], ["Recording", `${rec.rows} samples`]] : [])]);
-  } catch (e) { document.getElementById("s-pr").innerHTML = rows([["Connection", "Not available"]]); }
+      ["Process", `<span class="dot ${DOT[p.status] || ""}"></span> ${p.status === "connected" ? "Connected" : p.status === "connecting" ? "Connecting…" : p.status === "error" ? "Not reachable" : "Not connected"}`],
+      ["Controller", !lv.loaded ? "No model loaded" : lv.mode === "closed" ? "Closed loop" : lv.mode === "advisory" ? "Advisory" : "Off"]]);
+  } catch (e) { document.getElementById("s-pr").innerHTML = rows([["Process", "Not available"]]); }
   try {
     const m = await (await fetch("/api/modeling/state")).json();
     const r = m.result;
@@ -57,8 +66,46 @@ async function refresh() {
       ["Data", m.dataset ? esc(m.dataset.name) : "None loaded"],
       ["Model", r ? `${esc(r.library)} · ${esc(r.structure)}` : m.job?.state === "fitting" || m.job?.state === "searching" ? "Fitting…" : "None yet"]]);
   } catch (e) { document.getElementById("s-mo").innerHTML = rows([["Data", "Not available"]]); }
+  try {
+    const [ms, sim] = await Promise.all([fetch("/api/models").then(r => r.json()), fetch("/api/sim/state").then(r => r.json())]);
+    document.getElementById("s-si").innerHTML = rows([
+      ["Models", ms.models.length ? `${ms.models.length} saved` : "None saved"],
+      ["Simulation", sim.loaded ? `${sim.running ? "Running" : "Paused"} · ${sim.mode === "closed" ? "closed loop" : "open loop"}` : "Not started"]]);
+  } catch (e) { document.getElementById("s-si").innerHTML = rows([["Models", "Not available"]]); }
+  if (typeof layout === "function") layout();
 }
 refresh(); setInterval(refresh, 3000);
+
+// the arrows: Modeling and State estimation into Simulation testing, then on to Live control
+const flow = document.getElementById("flow"), svg = document.getElementById("flow-arrows");
+// all four cards the height of the tallest, so the boxes match and Simulation testing lines up with Live control
+function sizeCards() {
+  const cards = [...flow.querySelectorAll(".stage")];
+  cards.forEach(c => c.style.height = "");
+  const h = Math.max(...cards.map(c => c.offsetHeight));
+  cards.forEach(c => c.style.height = h + "px");
+}
+function layout() { sizeCards(); drawArrows(); }
+function drawArrows() {
+  const f = flow.getBoundingClientRect();
+  const box = id => document.getElementById(id).getBoundingClientRect();
+  const across = getComputedStyle(flow).display === "grid" && box("st-si").left > box("st-mo").right;
+  if (!across) { svg.innerHTML = ""; return; }
+  const link = (from, to) => {
+    const a = box(from), b = box(to);
+    const x1 = a.right - f.left + 8, y1 = a.top + a.height / 2 - f.top;
+    const x2 = b.left - f.left - 10, y2 = b.top + b.height / 2 - f.top;
+    const dx = (x2 - x1) * 0.55;
+    return `<path d="M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}" marker-end="url(#flow-head)"/>`;
+  };
+  svg.setAttribute("viewBox", `0 0 ${f.width} ${f.height}`);
+  svg.innerHTML = `<defs><marker id="flow-head" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+    <path d="M1,1.5 L8,5 L1,8.5" class="flow-head"/></marker></defs>` +
+    link("st-mo", "st-si") + link("st-se", "st-si") + link("st-si", "st-li");
+}
+new ResizeObserver(layout).observe(flow);
+window.addEventListener("resize", layout);
+layout();
 </script>
 </body>
 </html>

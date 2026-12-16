@@ -7,7 +7,7 @@ from .base import P, FitError, delay, fmt, ls_gains, per_input, sim_fopdt
 
 LIB = {"id": "gekko", "name": "GEKKO", "package": "gekko", "by": "Brigham Young University (APMonitor)",
        "about": "An equation-based optimisation suite for simulation, estimation and control. It has a "
-                "built-in ARX identifier and fits any model you write as equations with moving horizon "
+                "built-in ARX identifier and fits any equation-based model with moving horizon "
                 "estimation (IMODE 5). Solved locally with IPOPT or APOPT.",
        "structures": []}
 
@@ -160,7 +160,7 @@ LIB["structures"] = [
      "fit": _fit_arx},
     {"id": "fopdt", "name": "FOPDT / SOPDT", "family": "Transfer function (continuous)", "linear": True,
      "about": "First- or second-order plus dead time for every input–output pair, written as differential "
-              "equations and fitted by GEKKO's dynamic estimation (IMODE 5). The everyday APC model.",
+              "equations and fitted by GEKKO's dynamic estimation (IMODE 5).",
      "params": [P("order", "Order", "choice", 1, choices=[[1, "First order"], [2, "Second order"]]),
                 P("deadtime", "Dead time (s)", "text", "20", help="One value, or one per input separated by commas."),
                 P("tau0", "Initial time constant guess (s)", "float", 120.0, 1, 1e5, group="fit"),
@@ -173,9 +173,9 @@ LIB["structures"] = [
                 P("max_iter", "Maximum iterations", "int", 300, 10, 5000, group="fit")],
      "fit": _fit_fopdt},
     {"id": "ss", "name": "State space", "family": "State space", "linear": True, "planned": True,
-     "about": "m.state_space(A, B, C, D) for a model you already have. GEKKO does not identify A, B, C from data."},
+     "about": "m.state_space(A, B, C, D) for a known model. GEKKO does not identify A, B, C from data."},
     {"id": "ml", "name": "Machine learning", "family": "Data-driven nonlinear", "linear": False, "planned": True,
      "about": "gekko.ML: Gaussian process, neural networks and other scikit-learn models inside GEKKO equations."},
     {"id": "fp", "name": "First principles", "family": "Mechanistic", "linear": False, "planned": True,
-     "about": "Your own differential equations with parameters fitted by IMODE 5."},
+     "about": "User-defined differential equations, parameters fitted by IMODE 5."},
 ]

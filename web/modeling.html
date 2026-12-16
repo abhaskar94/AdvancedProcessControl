@@ -8,58 +8,104 @@
 <link rel="stylesheet" href="/web/style.css">
 <link rel="stylesheet" href="/web/modeling.css">
 </head>
-<body class="modeling-page">
+<body class="modeling-page" data-step="setup">
 <header class="mw-top">
   <a class="mw-brand" href="/" title="Home">
     <span id="mw-logo" class="mw-logo"></span><span><b>Modeling Workbench</b><small>Dynamic system identification, model fitting &amp; validation</small></span>
   </a>
-  <div class="mw-meta"><small>Data loaded</small><b id="data-name"><i class="dot"></i> No dataset</b></div>
-  <div class="mw-meta"><small>Active library</small><b id="active-library">—</b></div>
-  <div class="mw-meta"><small>Status</small><b id="fit-state" class="mw-state">Waiting for data</b></div>
-  <div class="mw-meta mw-time"><small>Time range</small><b id="time-range">—</b></div>
+  <nav class="mw-steps" aria-label="Workflow">
+    <button type="button" data-go="setup">Setup</button><span class="mw-step-arrow" aria-hidden="true">›</span>
+    <button type="button" data-go="prepare">Prepare</button><span class="mw-step-arrow" aria-hidden="true">›</span>
+    <button type="button" data-go="results">Results</button>
+  </nav>
   <span class="spacer"></span>
-  <button class="btn primary" id="review-metrics">Model Metrics</button>
-  <nav class="site-nav" aria-label="Sections"><a href="/">Home</a><a href="/process">Process</a><a href="/modeling" aria-current="page">Modeling</a><a href="/estimation">State estimation</a></nav>
+  <b id="fit-state" class="mw-state" role="status" aria-live="polite">No data loaded</b>
+  <nav class="site-nav" id="site-nav" aria-label="Sections"></nav>
   <button class="btn theme-btn" id="theme-btn" type="button"></button>
 </header>
 
 <nav class="mw-toolbar" aria-label="Plot controls">
   <span>View Window</span><div class="seg" id="windows"></div>
   <div class="seg" id="period-nav"><button id="period-prev" title="Show earlier data">‹ Prev</button><button id="period-later" title="Show later data">Later ›</button></div>
-  <label class="check"><input id="show-predictions" type="checkbox" checked> Show Model Predictions</label>
-  <span class="spacer"></span><span class="mw-dataset-summary" id="dataset-summary">Upload a CSV file to start</span>
+  <label class="check" id="pred-toggle"><input id="show-predictions" type="checkbox" checked> Show Model Predictions</label>
+  <span class="spacer"></span><span class="mw-dataset-summary" id="dataset-summary">No data loaded</span>
   <label class="btn mw-upload">Upload New CSV<input id="csv-file" type="file" accept=".csv,text/csv"></label>
 </nav>
 
 <main class="mw-layout">
-  <aside class="mw-sidebar card" aria-label="Model setup and tuning">
-    <header><h2>Model Setup &amp; Tuning</h2><span class="hint">Model Configuration</span></header>
-    <div class="mw-sidebody">
-      <section class="mw-step"><h3>1. Library Selection</h3><div id="library-list" class="mw-library-list"><div class="mw-empty">Loading identification libraries…</div></div></section>
-      <section class="mw-step"><h3>2. Model Structure</h3><select id="structure-select" aria-label="Model structure" disabled></select><button class="mw-theory-link" id="structure-theory">ⓘ View Model Theory &amp; Equations</button><p id="structure-about" class="mw-about"></p></section>
-      <section class="mw-step"><h3>3. Variable Selection <span class="mw-new">Configure</span></h3><div class="mw-var-columns"><div><b>Select Inputs (U)</b><div id="input-list" class="mw-variable-list">Load data first.</div></div><div><b>Select Outputs to Predict (Y)</b><div id="output-list" class="mw-variable-list">Load data first.</div></div></div></section>
-      <section class="mw-step"><h3>4. Parameters &amp; Hyperparameters</h3><div id="params-list" class="mw-params"><div class="mw-muted">Select a model structure.</div></div>
-        <div class="mw-param-row"><label for="prediction-horizon">Prediction Horizon (N<sub>p</sub>)</label><span><input id="prediction-horizon" type="number" min="1" step="1" value="20"> steps</span></div>
-        <div class="mw-param-row"><label for="control-horizon">Control Horizon (N<sub>u</sub>)</label><span><input id="control-horizon" type="number" min="1" step="1" value="5"> steps</span></div>
-        <div class="mw-param-row"><label for="sample-time">Sample Time (dt)</label><span><input id="sample-time" type="number" min="0.01" step="any" value="1"> s</span></div>
-        <label class="mw-split-label" for="split">Training / validation split <span id="split-value">70 / 30</span></label><input id="split" type="range" min="50" max="90" value="70">
-      </section>
-      <button class="btn primary mw-train" id="train-model" disabled>Train Model <small>Fit parameters to experimental data</small></button>
-      <button class="btn mw-search" id="search-settings" disabled>Search Settings <small>Try combinations, rank by AIC or BIC</small></button>
-      <button class="mw-theory-link" id="search-results-link" hidden>▤ View last search results</button>
-      <button class="btn mw-retrain" id="reset-fit" disabled>Retrain / Reset Fit</button>
-      <button class="mw-theory-link mw-bottom-theory" id="bottom-theory">▧ Model Theory &amp; Governing Equations</button>
+  <aside class="mw-sidebar card" aria-label="Workflow step">
+    <!-- Setup: data, variables, library, structure -->
+    <div class="mw-panel" data-panel="setup">
+      <header><h2>Setup</h2><span class="hint">Data, variables, library and model structure</span></header>
+      <div class="mw-sidebody">
+        <section class="mw-step"><h3>Data</h3><dl class="mw-facts" id="data-facts"><div><dt>File</dt><dd>None loaded</dd></div></dl></section>
+        <section class="mw-step"><h3>Variables</h3><div class="mw-var-columns"><div><b>Inputs (U)</b><div id="input-list" class="mw-variable-list">No data loaded.</div></div><div><b>Outputs (Y)</b><div id="output-list" class="mw-variable-list">No data loaded.</div></div></div></section>
+        <section class="mw-step"><h3>Library</h3><div id="library-list" class="mw-library-list"><div class="mw-empty">Loading identification libraries…</div></div></section>
+        <section class="mw-step"><h3>Model structure</h3><select id="structure-select" aria-label="Model structure" disabled></select><button class="mw-theory-link" id="structure-theory">ⓘ Model theory &amp; equations</button><p id="structure-about" class="mw-about"></p></section>
+      </div>
+      <footer class="mw-panel-foot"><button class="btn primary mw-next" id="to-prepare" disabled>Next: Prepare ›</button></footer>
+    </div>
+
+    <!-- Prepare: periods, sample time, filters, scaling, model settings -->
+    <div class="mw-panel" data-panel="prepare" hidden>
+      <header><h2>Prepare</h2><span class="hint" id="prepare-hint">Periods, filters, scaling and model settings</span></header>
+      <div class="mw-sidebody">
+        <section class="mw-step"><h3>Data periods</h3>
+          <div class="seg mw-brush" id="brush" role="radiogroup" aria-label="Period painted by dragging on the trends">
+            <button type="button" role="radio" data-role="train"><i class="mw-band train"></i>Training</button>
+            <button type="button" role="radio" data-role="val"><i class="mw-band val"></i>Validation</button>
+            <button type="button" role="radio" data-role="test"><i class="mw-band test"></i>Test</button>
+          </div>
+          <p class="mw-muted mw-note">Drag on a trend: replaces. Ctrl+drag: adds a period.</p>
+          <div id="period-list" class="mw-periods"></div>
+          <div class="mw-param-row"><label for="rest">Rest of data</label><select id="rest">
+            <option value="none">Unused</option><option value="val">Validation</option><option value="test">Test</option><option value="split">Half validation, half test</option></select></div>
+          <label class="mw-split-label" for="split">Training: first <span id="split-value">70%</span></label><input id="split" type="range" min="30" max="100" step="5" value="70">
+        </section>
+        <section class="mw-step"><h3>Sample time</h3>
+          <div class="mw-param-row"><label for="sample-time">Sample time (dt)</label><span><input id="sample-time" type="number" min="0.01" step="any" value="1"> s</span></div>
+        </section>
+        <section class="mw-step"><h3>Noise filters</h3>
+          <div id="filter-list" class="mw-filters"></div>
+          <p class="mw-muted mw-note">Zero phase: no added lag. Faint line: raw data.</p>
+        </section>
+        <section class="mw-step"><h3>Scaling</h3>
+          <div class="mw-param-row"><label for="scaling">Scaling</label><select id="scaling"></select></div>
+        </section>
+        <section class="mw-step"><h3>Model settings <span class="mw-new" id="model-name">—</span></h3><div id="params-list" class="mw-params"><div class="mw-muted">No model structure selected.</div></div>
+          <div class="mw-param-row"><label for="prediction-horizon">Prediction horizon (N<sub>p</sub>)</label><span><input id="prediction-horizon" type="number" min="1" step="1" value="20"> steps</span></div>
+          <div class="mw-param-row"><label for="control-horizon">Control horizon (N<sub>u</sub>)</label><span><input id="control-horizon" type="number" min="1" step="1" value="5"> steps</span></div>
+        </section>
+      </div>
+      <footer class="mw-panel-foot">
+        <div class="mw-foot-row"><button class="btn mw-back" data-go="setup">‹ Setup</button><button class="btn primary mw-train" id="train-model" disabled>Train Model</button></div>
+        <button class="btn mw-search" id="search-settings" disabled title="Fits combinations of the model settings and ranks them by AIC or BIC">Search Settings</button>
+      </footer>
+    </div>
+
+    <!-- Results: what was fitted and how well -->
+    <div class="mw-panel" data-panel="results" hidden>
+      <header><h2>Results</h2><span class="hint" id="results-hint">No model trained</span></header>
+      <div class="mw-sidebody">
+        <section class="mw-step"><h3>Model</h3><dl class="mw-facts" id="model-facts"><div><dt>Model</dt><dd>None</dd></div></dl></section>
+        <section class="mw-step"><h3>Fit</h3><div id="fit-table" class="mw-fit"><p class="mw-muted">No model trained.</p></div></section>
+        <button class="mw-theory-link" id="search-results-link" hidden>▤ Last search results</button>
+      </div>
+      <footer class="mw-panel-foot">
+        <button class="btn primary mw-next" id="save-model" disabled>Save model</button>
+        <div class="mw-foot-row"><button class="btn mw-back" data-go="prepare">‹ Prepare</button><button class="btn" id="review-metrics">Model details</button></div>
+      </footer>
     </div>
   </aside>
 
   <section class="mw-data-column" aria-labelledby="inputs-title">
-    <div class="mw-column-head"><div><h2 id="inputs-title">Inputs — Selected Experimental Data (X)</h2><small>inputs &amp; disturbances mapped to model</small></div><span class="spacer"></span><span class="mw-current" id="inputs-current"></span><button class="btn small" data-config="inputs">Configure Inputs</button></div>
-    <div class="mw-charts" id="input-charts"><div class="mw-chart-empty">Upload a CSV file, then choose input variables.</div></div>
+    <div class="mw-column-head"><div><h2 id="inputs-title">Inputs (U)</h2><small id="inputs-sub">Experimental data</small></div><span class="spacer"></span></div>
+    <div class="mw-charts" id="input-charts"><div class="mw-chart-empty">No data loaded.</div></div>
   </section>
 
   <section class="mw-data-column" aria-labelledby="outputs-title">
-    <div class="mw-column-head"><div><h2 id="outputs-title">Outputs — Experimental vs. Predicted (Y)</h2><small>measured vs. model trajectory</small></div><span class="spacer"></span><span class="mw-current" id="outputs-current"></span><button class="btn small" data-config="outputs">Configure Outputs</button></div>
-    <div class="mw-charts" id="output-charts"><div class="mw-chart-empty">Model output predictions appear here after fitting.</div></div>
+    <div class="mw-column-head"><div><h2 id="outputs-title">Outputs (Y)</h2><small id="outputs-sub">Experimental data</small></div><span class="spacer"></span></div>
+    <div class="mw-charts" id="output-charts"><div class="mw-chart-empty">No data loaded.</div></div>
   </section>
 </main>
 

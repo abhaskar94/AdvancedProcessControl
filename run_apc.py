@@ -2,6 +2,7 @@
 
   python run_apc.py                                   # http://localhost:8820
   python run_apc.py --connect opc.tcp://localhost:4840/flowreactor/
+  python run_apc.py --data D:/apc-data                # where saved models are kept (default: ./data)
 """
 import argparse
 import os
@@ -18,7 +19,11 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--host", default="127.0.0.1")
 ap.add_argument("--port", type=int, default=8820)
 ap.add_argument("--connect", default="", help="OPC UA endpoint to connect to at start")
+ap.add_argument("--data", default="", help="folder for saved models (default: data/ next to this file)")
 args = ap.parse_args()
+if args.data:
+    from apc.control import store
+    store.DIR = os.path.join(os.path.abspath(args.data), "models")
 
 link = Link()
 if args.connect:

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulation testing · APC tool</title>
+<script>document.documentElement.dataset.theme=(()=>{try{return localStorage.getItem("apc-theme")||"dark"}catch(e){return "dark"}})()</script>
+<link rel="stylesheet" href="/web/style.css">
+<link rel="stylesheet" href="/web/modeling.css">
+<link rel="stylesheet" href="/web/simulation.css">
+</head>
+<body class="modeling-page sim-page">
+<header class="mw-top">
+  <a class="mw-brand" href="/" title="Home">
+    <span id="mw-logo" class="mw-logo"></span><span><b>Simulation testing</b><small>Model predictive control against a process model, offline</small></span>
+  </a>
+  <span class="spacer"></span>
+  <b id="sim-state" class="mw-state" role="status" aria-live="polite">No model loaded</b>
+  <nav class="site-nav" id="site-nav" aria-label="Sections"></nav>
+  <button class="btn theme-btn" id="theme-btn" type="button"></button>
+</header>
+
+<nav class="mw-toolbar sim-toolbar" aria-label="Run controls">
+  <button class="btn primary sim-run" id="run" disabled>▶ Run</button>
+  <button class="btn" id="step" disabled title="One control interval">Step</button>
+  <button class="btn" id="reset" disabled title="Back to the start: steady at the operating point, setpoints at the outputs there. Tuning stays.">Reset</button>
+  <div class="seg" id="loop" role="radiogroup" aria-label="Loop">
+    <button data-mode="open" role="radio" aria-checked="false">Open loop</button><button data-mode="closed" role="radio" aria-checked="true" class="on">Closed loop</button>
+  </div>
+  <span>Speed</span><div class="seg" id="speeds"></div>
+  <span class="sim-clock" id="clock">Time 0:00:00</span>
+  <span class="spacer"></span>
+  <span>View</span><div class="seg" id="windows"></div>
+</nav>
+
+<main class="sim-layout">
+  <aside class="mw-sidebar card sim-side" aria-label="Model, controller and plant">
+    <div class="mw-sidebody">
+      <section class="mw-step">
+        <h3>Model</h3>
+        <select id="model-select" aria-label="Saved model"></select>
+        <dl class="mw-facts" id="model-facts"></dl>
+        <div class="sim-btn-row">
+          <button class="btn small" id="show-steps" disabled>Step responses</button>
+          <a class="btn small" id="download" aria-disabled="true">Download</a>
+          <label class="btn small mw-upload">Load file<input id="model-file" type="file" accept=".json,application/json"></label>
+          <button class="btn small" id="delete-model" disabled>Delete</button>
+        </div>
+      </section>
+      <section class="mw-step">
+        <h3>Controller</h3>
+        <div class="mw-param-row"><label for="P">Prediction horizon</label><span class="sim-hz"><input id="P" type="number" min="1" max="1000" step="1"><small id="P-time"></small></span></div>
+        <div class="mw-param-row"><label for="M">Control horizon</label><span class="sim-hz"><input id="M" type="number" min="1" max="60" step="1"><small id="M-time"></small></span></div>
+        <dl class="mw-facts" id="ctrl-facts"></dl>
+      </section>
+      <section class="mw-step">
+        <h3>Plant</h3>
+        <div class="mw-param-row"><label for="plant-select">Process model</label><select id="plant-select" aria-label="Plant model"></select></div>
+        <table class="sim-table sim-plant" id="plant-table"></table>
+        <p class="mw-muted mw-note">Gain ×: plant gain over the model's. Disturbance: a step added to the measurement. Noise: standard deviation, same seed every run.</p>
+      </section>
+    </div>
+  </aside>
+
+  <section class="sim-main">
+    <div class="sim-cols">
+      <section class="mw-data-column" aria-labelledby="mv-title">
+        <div class="mw-column-head"><div><h2 id="mv-title">Manipulated and disturbance variables</h2><small>Solid: applied. Dashed: planned moves.</small></div></div>
+        <div class="mw-charts sim-charts" id="mv-charts"><div class="mw-chart-empty">No model loaded.</div></div>
+      </section>
+      <section class="mw-data-column" aria-labelledby="cv-title">
+        <div class="mw-column-head"><div><h2 id="cv-title">Controlled variables</h2><small>Solid: measured. Dashed: predicted. Green: setpoint and reference path. Red: limits.</small></div></div>
+        <div class="mw-charts sim-charts" id="cv-charts"><div class="mw-chart-empty">No model loaded.</div></div>
+      </section>
+    </div>
+    <div class="sim-cols sim-tables">
+      <div class="card sim-table-card"><div class="sim-table-title">Tuning: inputs</div><table class="sim-table" id="mv-table"></table></div>
+      <div class="card sim-table-card"><div class="sim-table-title">Tuning: outputs</div><table class="sim-table" id="cv-table"></table></div>
+    </div>
+  </section>
+</main>
+
+<dialog id="mw-dialog" class="mw-dialog"><form method="dialog"><button class="mw-dialog-close" aria-label="Close">×</button></form><h2 id="dialog-title"></h2><div id="dialog-body"></div></dialog>
+<div id="mw-toast" class="mw-toast" role="status" aria-live="polite"></div>
+<script type="module" src="/web/simulation.js"></script>
+</body>
+</html>

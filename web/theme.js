@@ -4,12 +4,21 @@ const KEY = "apc-theme";
 export const theme = () => document.documentElement.dataset.theme === "light" ? "light" : "dark";
 export const cssVar = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
-/** The four places, in order. `current` is one of home, process, modeling, estimation. */
+/** The stages. Modeling and State estimation run side by side and both feed Simulation testing, which feeds Live control.
+ *  `short` is the top bar's label on narrow screens; `from` lists the stages that feed this one. */
+export const STAGES = [
+  { key: "modeling",   href: "/modeling",   label: "Modeling",           short: "Modeling",     from: [] },
+  { key: "estimation", href: "/estimation", label: "State estimation",   short: "Estimation",   from: [] },
+  { key: "simulation", href: "/simulation", label: "Simulation testing", short: "Sim testing",  from: ["modeling", "estimation"] },
+  { key: "live",       href: "/live",       label: "Live control",       short: "Live control", from: ["simulation"] },
+];
+
+/** Home, then the stages. `current` is a page key. */
 export function siteNav(current) {
-  const items = [["home", "/", "Home"], ["process", "/process", "Process"],
-                 ["modeling", "/modeling", "Modeling"], ["estimation", "/estimation", "State estimation"]];
-  return `<nav class="site-nav" aria-label="Sections">${items.map(([k, href, label]) =>
-    `<a href="${href}"${k === current ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</nav>`;
+  const cur = k => k === current ? ' aria-current="page"' : "";
+  const stages = STAGES.map(s =>
+    `<a href="${s.href}"${cur(s.key)}><span class="long">${s.label}</span><span class="short">${s.short}</span></a>`);
+  return `<nav class="site-nav" aria-label="Sections"><a href="/"${cur("home")}>Home</a>${stages.join("")}</nav>`;
 }
 
 export const themeButton = () => `<button class="btn theme-btn" id="theme-btn" type="button"></button>`;
@@ -29,4 +38,12 @@ export function wireTheme() {
     window.dispatchEvent(new Event("themechange"));
   });
   label();
+}
+
+/** Links from a stage page to the stages that feed it (‹) and the stages it feeds (›). */
+export function stageLinks(current) {
+  const by = k => STAGES.find(s => s.key === k);
+  const back = by(current).from.map(by), on = STAGES.filter(s => s.from.includes(current));
+  return back.map(s => `<a class="btn" href="${s.href}">‹ ${s.label}</a>`).join("") +
+         on.map(s => `<a class="btn" href="${s.href}">${s.label} ›</a>`).join("");
 }

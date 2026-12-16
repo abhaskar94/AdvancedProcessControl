@@ -11,7 +11,7 @@ from .base import P, FitError, delay, lag, ls_gains, per_input, sim_fopdt
 
 LIB = {"id": "dompc", "name": "do-mpc", "package": "do_mpc", "by": "TU Dortmund",
        "about": "A toolbox for nonlinear and robust MPC with moving horizon estimation, built on CasADi. "
-                "You write the model as equations; the MHE estimates its parameters from data. "
+                "Models are written as equations; the MHE estimates their parameters from data. "
                 "Continuous or discrete models, solved with IPOPT.",
        "structures": []}
 
@@ -237,7 +237,7 @@ LIB["structures"] = [
                 DEAD] + COMMON_FIT,
      "fit": _fit_hammerstein},
     {"id": "fp", "name": "First principles", "family": "Mechanistic", "linear": False, "planned": True,
-     "about": "Your own differential equations (continuous, solved by collocation) with parameters fitted by the MHE."},
+     "about": "User-defined differential equations (continuous, solved by collocation), parameters fitted by the MHE."},
     {"id": "nn", "name": "Neural network", "family": "Data-driven nonlinear", "linear": False, "planned": True,
      "about": "do-mpc's sysid module imports trained networks through ONNX. Needs the full install (PyTorch, ONNX)."},
 ]

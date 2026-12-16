@@ -436,3 +436,16 @@ a.btn.disabled { opacity: .45; cursor: default; }
   main.pr { grid-template-columns: minmax(0, 1fr); }
   .pr-scroll { max-height: 70vh; }
 }
+/* the stages: Modeling above State estimation, feeding Simulation testing, then Live control */
+.site-nav .short { display: none; }
+@media (max-width: 1500px) { .site-nav .long { display: none; } .site-nav .short { display: inline; } }
+.home { grid-template-columns: minmax(0, 1fr); }
+.stage-flow { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 76px; align-items: center; }
+.stage-flow .flow-col { display: grid; gap: 18px; }
+.stage-flow .stage { min-height: 0; position: relative; z-index: 1; }
+.stage-flow .stage .home-actions { margin-top: auto; }
+.flow-arrows { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: 0; }
+.flow-arrows path { fill: none; stroke: var(--muted); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; opacity: .9; }
+.stage-kicker { color: var(--muted); font-size: 12.5px; text-transform: uppercase; letter-spacing: .5px; }
+@media (max-width: 980px) { .stage-flow { grid-template-columns: minmax(0, 1fr); row-gap: 18px; } }
+@media (max-height: 760px) { body.home-page main.home { padding-top: 18px; padding-bottom: 18px; gap: 14px; } .stage-flow .flow-col { gap: 14px; } .stage-flow .stage { padding: 16px 20px; gap: 8px; } }

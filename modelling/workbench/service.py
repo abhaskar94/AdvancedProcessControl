@@ -3,10 +3,11 @@ import threading
 
 from .dataset import read_csv
 from .models import catalog, run_safely
+from .prep import FILTERS, SCALINGS
 
 _lock = threading.RLock()
 _dataset = None
-_job = {"state": "empty", "message": "Upload a CSV to begin."}
+_job = {"state": "empty", "message": "No data loaded."}
 _result = None
 _logs = []
 
@@ -15,7 +16,8 @@ def snapshot():
     with _lock:
         return {"dataset": _dataset.summary() if _dataset else None,
                 "job": dict(_job), "result": _result, "logs": list(_logs[-200:]),
-                "libraries": catalog(), "search": search_snapshot()}
+                "libraries": catalog(), "search": search_snapshot(),
+                "prep_options": {"filters": FILTERS, "scalings": SCALINGS}}
 
 
 def upload(name, raw):
@@ -27,7 +29,7 @@ def upload(name, raw):
         raise ValueError("Choose a CSV with at least 30 usable rows.")
     with _lock:
         _dataset, _result, _logs = ds, None, []
-        _job = {"state": "ready", "message": "Data loaded. Configure the model and train."}
+        _job = {"state": "ready", "message": "Data loaded."}
     return ds.summary()
 
 
@@ -39,6 +41,39 @@ def series(names, t0=None, t1=None):
         return _dataset.series(selected, t0, t1, points=1800)
 
 
+_preview_cache = {}
+
+
+def preview(req):
+    """Raw and filtered trends at the sample time, for the Prepare step."""
+    from .models import FitError
+    from .prep import preview as _preview
+    with _lock:
+        if _dataset is None:
+            raise ValueError("No data loaded.")
+        ds = _dataset
+    names = [n for n in req.get("names", []) if n in ds.numeric]
+    Ts = float(req.get("Ts") or 0)
+    if not Ts > 0:
+        raise ValueError("The sample time must be above zero.")
+    n = (float(ds.t[-1]) - float(ds.t[0])) / Ts
+    if n > 200_000:
+        raise ValueError(f"A {Ts:g} s sample time gives {int(n):,} samples. Use a longer sample time.")
+    filters = req.get("filters") or {}
+    key = (id(ds), tuple(names), Ts, repr(sorted((k, sorted(v.items())) for k, v in filters.items() if k in names)),
+           req.get("t0"), req.get("t1"))
+    if key in _preview_cache:
+        return _preview_cache[key]
+    try:
+        out = _preview(ds, names, Ts, filters, req.get("t0"), req.get("t1"))
+    except FitError as e:
+        raise ValueError(str(e))
+    if len(_preview_cache) > 40:
+        _preview_cache.clear()
+    _preview_cache[key] = out
+    return out
+
+
 def train(req):
     global _job, _result, _logs
     with _lock:
@@ -48,7 +83,7 @@ def train(req):
             raise ValueError("A model fit or search is already running.")
         ds = _dataset
         _result, _logs = None, []
-        _job = {"state": "fitting", "message": "Preparing identification run…"}
+        _job = {"state": "fitting", "message": "Fitting…"}
 
     def log(message):
         with _lock:
@@ -61,12 +96,31 @@ def train(req):
         with _lock:
             if out["ok"]:
                 _result = out["result"]
-                _job = {"state": "complete", "message": "Fit complete. Review validation metrics and model predictions."}
+                _job = {"state": "complete", "message": "Fit complete."}
             else:
                 _job = {"state": "error", "message": out["error"]}
 
     threading.Thread(target=worker, name="model-fit", daemon=True).start()
     return {"ok": True, "message": "Model fit started."}
+
+
+def save_model(name):
+    """Save the model on the trends as a library-neutral model file for Simulation testing and Live control."""
+    from apc.control import store
+    with _lock:
+        r, ds = _result, _dataset
+    if r is None:
+        raise ValueError("No model trained.")
+    cm = r.get("control_model") or {}
+    if cm.get("error"):
+        raise ValueError(cm["error"])
+    fits = lambda key: [m.get("fit") for m in (r["metrics"].get(key) or [])]
+    d = dict(cm, source={"library": r["library"], "structure": r["structure"], "library_id": r["library_id"],
+                         "structure_id": r["structure_id"], "params": r["params"], "Ts": r["Ts"],
+                         "data": ds.name if ds else None, "train": r["train"], "val": r["val"], "test": r["test"],
+                         "filters": r["prep"]["filters"], "scaling": r["prep"]["scaling"],
+                         "fit_train": fits("train"), "fit_val": fits("val"), "fit_test": fits("test")})
+    return store.save(d, name)
 
 
 # ---------------------------------------------------------------- settings search

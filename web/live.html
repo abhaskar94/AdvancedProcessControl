@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live control · APC tool</title>
+<script>document.documentElement.dataset.theme=(()=>{try{return localStorage.getItem("apc-theme")||"dark"}catch(e){return "dark"}})()</script>
+<link rel="stylesheet" href="/web/style.css">
+<link rel="stylesheet" href="/web/modeling.css">
+<link rel="stylesheet" href="/web/simulation.css">
+<link rel="stylesheet" href="/web/live.css">
+</head>
+<body class="modeling-page sim-page live-page" data-mode="off">
+<header class="mw-top">
+  <a class="mw-brand" href="/" title="Home">
+    <span id="mw-logo" class="mw-logo"></span><span><b>Live control</b><small>Model predictive control on the process, over OPC UA</small></span>
+  </a>
+  <span class="spacer"></span>
+  <b id="live-state" class="mw-state" role="status" aria-live="polite">Off</b>
+  <nav class="site-nav" id="site-nav" aria-label="Sections"></nav>
+  <button class="btn theme-btn" id="theme-btn" type="button"></button>
+</header>
+
+<nav class="mw-toolbar sim-toolbar" aria-label="Controller mode">
+  <span>Controller</span>
+  <div class="seg live-modes" id="modes" role="radiogroup" aria-label="Controller mode">
+    <button data-mode="off" role="radio" aria-checked="true">Off</button><button data-mode="advisory" role="radio" aria-checked="false">Advisory</button><button data-mode="closed" role="radio" aria-checked="false">Closed loop</button>
+  </div>
+  <span class="live-mode-note" id="mode-note"></span>
+  <span class="sim-clock" id="clock">Process time —</span>
+  <span class="spacer"></span>
+  <span>View</span><div class="seg" id="windows"></div>
+</nav>
+
+<main class="sim-layout">
+  <aside class="mw-sidebar card sim-side" aria-label="Process, model, signals and controller">
+    <div class="mw-sidebody">
+      <section class="mw-step" aria-labelledby="p-h">
+        <h3 id="p-h">Process</h3>
+        <form class="live-conn" id="conn">
+          <label for="ep">OPC UA endpoint</label>
+          <input id="ep" autocomplete="off" spellcheck="false" placeholder="opc.tcp://host:4840/path/">
+          <div class="sim-btn-row"><button class="btn small" id="go" type="submit">Connect</button>
+            <button class="btn small" id="stop" type="button">Disconnect</button>
+            <button class="btn small" id="all-tags" type="button">All tags</button></div>
+          <p class="pr-status" role="status" aria-live="polite"><span class="dot" id="c-dot"></span><span id="c-text">Not connected.</span></p>
+        </form>
+      </section>
+      <section class="mw-step" aria-labelledby="m-h">
+        <h3 id="m-h">Model</h3>
+        <select id="model-select" aria-label="Saved model"></select>
+        <dl class="mw-facts" id="model-facts"></dl>
+        <div class="sim-btn-row">
+          <button class="btn small" id="show-steps" disabled>Step responses</button>
+          <a class="btn small" id="download" aria-disabled="true">Download</a>
+        </div>
+      </section>
+      <section class="mw-step" aria-labelledby="s-h">
+        <h3 id="s-h">Signals</h3>
+        <div id="signals" class="live-signals"><p class="mw-muted">No model loaded.</p></div>
+        <p class="mw-muted mw-note" id="signals-note">MV: the setpoint tag the controller writes. CV: the measurement it reads, smoothed by a first-order filter (time constant, s; 0: none).</p>
+      </section>
+      <section class="mw-step" aria-labelledby="k-h">
+        <h3 id="k-h">Controller</h3>
+        <div class="mw-param-row"><label for="P">Prediction horizon</label><span class="sim-hz"><input id="P" type="number" min="1" max="1000" step="1"><small id="P-time"></small></span></div>
+        <div class="mw-param-row"><label for="M">Control horizon</label><span class="sim-hz"><input id="M" type="number" min="1" max="60" step="1"><small id="M-time"></small></span></div>
+        <dl class="mw-facts" id="ctrl-facts"></dl>
+      </section>
+      <section class="mw-step" aria-labelledby="r-h">
+        <h3 id="r-h">Recording</h3>
+        <dl class="mw-facts" id="rec"></dl>
+        <div class="sim-btn-row"><button class="btn small" id="to-mod" type="button">Use in Modeling</button>
+          <a class="btn small" id="dl" href="/api/process/recording.csv" download>Download CSV</a>
+          <button class="btn small" id="clr" type="button">Clear</button></div>
+        <p class="mw-muted mw-note" id="rec-note" role="status" aria-live="polite">Every numeric tag, stamped with process time.</p>
+      </section>
+    </div>
+  </aside>
+
+  <section class="sim-main">
+    <div class="sim-cols">
+      <section class="mw-data-column" aria-labelledby="mv-title">
+        <div class="mw-column-head"><div><h2 id="mv-title">Manipulated and disturbance variables</h2><small>Solid: on the process. Dashed: planned moves.</small></div></div>
+        <div class="mw-charts sim-charts" id="mv-charts"><div class="mw-chart-empty">No model loaded.</div></div>
+      </section>
+      <section class="mw-data-column" aria-labelledby="cv-title">
+        <div class="mw-column-head"><div><h2 id="cv-title">Controlled variables</h2><small>Solid: measured (smoothed). Faint: raw. Dashed: predicted. Green: setpoint. Red: limits.</small></div></div>
+        <div class="mw-charts sim-charts" id="cv-charts"><div class="mw-chart-empty">No model loaded.</div></div>
+      </section>
+    </div>
+    <div class="sim-cols sim-tables">
+      <div class="card sim-table-card"><div class="sim-table-title">Tuning: inputs</div><table class="sim-table" id="mv-table"></table></div>
+      <div class="card sim-table-card"><div class="sim-table-title">Tuning: outputs</div><table class="sim-table" id="cv-table"></table></div>
+    </div>
+  </section>
+</main>
+
+<dialog id="mw-dialog" class="mw-dialog"><form method="dialog"><button class="mw-dialog-close" aria-label="Close">×</button></form><h2 id="dialog-title"></h2><div id="dialog-body"></div></dialog>
+<div id="mw-toast" class="mw-toast" role="status" aria-live="polite"></div>
+<script type="module" src="/web/live.js"></script>
+</body>
+</html>

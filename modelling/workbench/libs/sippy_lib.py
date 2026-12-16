@@ -4,8 +4,8 @@ import numpy as np
 from .base import P, FitError, fmt, sim_ss, sim_tf, zpoly_to_zinv
 
 LIB = {"id": "sippy", "name": "SIPPY", "package": "sippy_unipi", "dist": "sippy-unipi", "by": "University of Pisa",
-       "about": "A system identification toolbox: the input–output polynomial models and subspace "
-                "state-space methods that industrial APC identification tools are built on. Linear models only.",
+       "about": "A system identification toolbox: input–output polynomial models and subspace "
+                "state-space methods. Linear models only.",
        "structures": []}
 
 CENTER = P("centering", "Centre the data", "choice", "MeanVal", choices=[["MeanVal", "Subtract the mean"],

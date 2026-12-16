@@ -10,24 +10,26 @@
 <body class="home-page">
 <header class="top" id="top"></header>
 <main class="home one">
-  <section class="card home-card" aria-labelledby="h-se">
-    <h2 id="h-se">State estimation</h2>
-    <p>Build soft sensors and state estimators from plant data, the way Modeling builds control models. Not built yet.</p>
+  <section class="card home-card" aria-labelledby="h-st">
+    <div class="stage-kicker">Not built yet</div>
+    <h2 id="h-st">State estimation</h2>
+    <p>Soft sensors and state estimators for unmeasured variables.</p>
     <dl class="home-status">
       <div><dt>Soft sensors</dt><dd>Data-driven, hybrid (mechanistic plus data) and mechanistic</dd></div>
       <div><dt>Estimators</dt><dd>Kalman filter, extended Kalman filter (EKF), moving horizon estimation (MHE)</dd></div>
-      <div><dt>Libraries</dt><dd>do-mpc (EKF, MHE) and GEKKO (MHE) are installed; others to be chosen</dd></div>
+      <div><dt>Libraries</dt><dd>do-mpc (EKF, MHE), GEKKO (MHE)</dd></div>
     </dl>
-    <div class="home-actions"><a class="btn primary" href="/modeling">Open modeling</a><a class="btn" href="/process">Open process</a></div>
+    <div class="home-actions" id="steps"></div>
   </section>
 </main>
 <script type="module">
 import { LOGO } from "/web/logo.js";
-import { siteNav, themeButton, wireTheme } from "/web/theme.js";
+import { siteNav, stageLinks, themeButton, wireTheme } from "/web/theme.js";
 document.getElementById("top").innerHTML = `
-  <a class="brand" href="/" title="Home">${LOGO}<div><div class="name">APC tool</div><div class="sub">Advanced process control</div></div></a>
+  <a class="brand" href="/" title="Home">${LOGO}<div><div class="name">APC tool</div><div class="sub">State estimation</div></div></a>
   <span class="spacer"></span>${siteNav("estimation")}${themeButton()}`;
 wireTheme();
+document.getElementById("steps").innerHTML = stageLinks("estimation");
 </script>
 </body>
 </html>

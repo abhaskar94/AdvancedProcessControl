@@ -99,9 +99,9 @@ class Link:
         """The recording as CSV text: a timestamp column (process time, UTC) and one column per numeric tag."""
         with self.lock:
             if not self.rows:
-                raise ValueError("Nothing recorded yet: connect to a process first.")
+                raise ValueError("Nothing recorded.")
             if len(self.rows) < min_rows:
-                raise ValueError(f"Record a little longer: Modeling needs at least {min_rows} samples (there are {len(self.rows)}).")
+                raise ValueError(f"Too few samples: {len(self.rows)} recorded, Modeling needs {min_rows}.")
             byid = {t["id"]: t for t in self.tags}
             heads = []
             for i in self.row_ids:

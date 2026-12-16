@@ -1,0 +1,77 @@
+/* Simulation testing: builds on modeling.css (top bar, toolbar, side panel, chart cards, dialog) */
+.sim-layout { flex:1; min-height:0; display:grid; grid-template-columns:330px minmax(0,1fr); gap:7px; padding:8px; }
+.sim-main { min-height:0; display:grid; grid-template-rows:minmax(0,1fr) auto; gap:7px; }
+.sim-cols { min-height:0; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:7px; }
+.sim-charts { grid-template-rows:repeat(3, minmax(60px,1fr)); }
+.sim-toolbar .btn { padding:5px 12px; font-size:12.5px; }
+.sim-run { min-width:86px; justify-content:center; }
+.sim-clock { color:var(--text); font-variant-numeric:tabular-nums; margin-left:6px; }
+.sim-readout b { color:var(--text); font-weight:600; font-variant-numeric:tabular-nums; }
+.sim-role { white-space:nowrap; }
+
+#model-select, .sim-page .mw-param-row select { width:100%; padding:5px 7px; background:var(--input-bg); border:1px solid var(--border-2); border-radius:5px; color:var(--text); font-size:12.5px; }
+.sim-page .mw-param-row select { width:auto; max-width:190px; }
+.sim-page .mw-facts { margin-top:7px; }
+.sim-page .mw-facts div { grid-template-columns:86px 1fr; }
+.sim-btn-row { display:flex; flex-wrap:wrap; gap:5px; margin-top:8px; }
+.sim-btn-row .btn { font-size:11.5px; padding:4px 8px; text-decoration:none; }
+.sim-btn-row a[aria-disabled="true"] { opacity:.45; pointer-events:none; }
+.sim-hz { display:flex; align-items:center; gap:6px; }
+.sim-hz input { width:64px; }
+.sim-hz small { color:var(--muted); font-size:11px; min-width:96px; }
+
+.sim-tables { grid-template-rows:auto; }
+.sim-table-card { overflow:auto; max-height:34vh; padding:4px 6px; border-radius:8px; }
+.sim-table { width:100%; border-collapse:collapse; font-size:12px; }
+.sim-table th, .sim-table td { padding:3px 3px; border-bottom:1px solid var(--border); text-align:right; white-space:nowrap; }
+.sim-table thead th { color:var(--muted); font-weight:500; font-size:11.5px; position:sticky; top:0; background:var(--panel); }
+.sim-table tbody th { text-align:left; font-weight:500; min-width:76px; max-width:150px; white-space:normal; line-height:1.25; }
+.sim-table tbody tr:last-child th, .sim-table tbody tr:last-child td { border-bottom:0; }
+.sim-in { width:100%; min-width:46px; max-width:86px; padding:3px 5px; background:var(--input-bg); border:1px solid var(--border-2); border-radius:4px; color:var(--text); font-size:12px; text-align:right; font-variant-numeric:tabular-nums; }
+.sim-in.ro { background:transparent; border-color:transparent; color:var(--muted); }
+.sim-in.bad { border-color:var(--bad); }
+.sim-in:focus { outline:2px solid var(--accent); outline-offset:0; }
+.sim-mode { padding:3px 4px; background:var(--input-bg); border:1px solid var(--border-2); border-radius:4px; color:var(--text); font-size:12px; }
+.sim-pv { font-variant-numeric:tabular-nums; }
+.sim-plant { margin-top:6px; }
+.sim-plant .sim-in { max-width:70px; }
+
+.mw-dialog.wide { width:min(1000px, calc(100vw - 28px)); }
+.sim-steps { display:grid; gap:6px; align-items:stretch; }
+.sim-steps-h { font-size:12px; font-weight:600; align-self:end; padding:0 4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sim-steps-h.row { align-self:center; }
+.sim-step-cell { border:1px solid var(--border); border-radius:6px; background:var(--panel-2); padding:4px 6px; display:flex; flex-direction:column; }
+.sim-step-cell small { color:var(--muted); font-size:11px; }
+.sim-step-cell canvas { width:100%; height:96px; display:block; }
+
+@media (max-width:1250px) { .sim-layout { grid-template-columns:262px minmax(0,1fr); } .sim-page .mw-facts div { grid-template-columns:76px 1fr; }
+  .sim-hz small { min-width:0; } .sim-toolbar { gap:6px; } .sim-toolbar .btn { padding:5px 9px; } }
+@media (max-width:1000px) { body.sim-page { height:auto; min-height:100vh; overflow:auto; } .sim-layout { grid-template-columns:1fr; }
+  .sim-main { grid-template-rows:auto auto; } .sim-cols { grid-template-columns:1fr; } .sim-charts { min-height:300px; } .sim-table-card { max-height:none; }
+  .sim-toolbar { flex-wrap:wrap; } }
+@media (min-width:1001px) and (max-width:1100px) { .sim-page .mw-data-column { min-height:0; } .sim-page .mw-top { flex-wrap:nowrap; }
+  .sim-page .mw-brand { min-width:0; flex:none; } .sim-page .mw-brand small { display:none; } .sim-page .mw-state { max-width:230px; } }
+.sim-page .mw-sidebar { grid-row:auto; }
+@media (max-width:1250px) { .sim-page .mw-param-row label { white-space:normal; } .sim-page .mw-param-row select { max-width:150px; }
+  .sim-in { min-width:54px; padding:3px 4px; } .sim-table th, .sim-table td { padding:3px 2px; } }
+.sim-table-card .sim-table tbody th, .sim-table-card .sim-table thead th:first-child { position:sticky; left:0; background:var(--panel); z-index:1; }
+.sim-table-card .sim-table thead th:first-child { z-index:2; }
+
+/* side panel scrolls on its own */
+.sim-side { display:flex; flex-direction:column; }
+.sim-side .mw-sidebody { flex:1; min-height:0; overflow:auto; }
+
+/* tuning tables: headings wrap so the value fields get the width; numbers never clip */
+.sim-table thead th { white-space:normal; vertical-align:bottom; line-height:1.2; }
+.sim-table-card .sim-in { width:58px; min-width:58px; }
+.sim-table-card .sim-table th, .sim-table-card .sim-table td { padding:3px 2px; }
+.sim-table-card .sim-mode { padding:3px 2px; }
+@media (max-width:1400px) { .sim-layout { grid-template-columns:304px minmax(0,1fr); } }
+.sim-page .mw-param-row label { white-space:normal; line-height:1.25; }
+.sim-page .mw-param-row select { flex:0 1 auto; min-width:0; }
+.sim-hz small { min-width:0; white-space:nowrap; }
+@media (max-width:1250px) { .sim-layout { grid-template-columns:262px minmax(0,1fr); } }
+.sim-in::placeholder { color:var(--muted); opacity:.7; }
+/* number fields: no spin arrows, so the digits get the whole field */
+.sim-in::-webkit-inner-spin-button, .sim-in::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
+.sim-in[type=number] { -moz-appearance:textfield; appearance:textfield; }
