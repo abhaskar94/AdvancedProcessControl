@@ -43,11 +43,11 @@
 </main>
 <script type="module">
 import { LOGO } from "/web/logo.js";
-import { siteNav, themeButton, wireTheme } from "/web/theme.js";
+import { siteNav, themeButton, watchLoop, wireTheme } from "/web/theme.js";
 document.getElementById("top").innerHTML = `
   <a class="brand" href="/" title="Home">${LOGO}<div><div class="name">APC tool</div><div class="sub">Advanced process control</div></div></a>
   <span class="spacer"></span>${siteNav("home")}${themeButton()}`;
-wireTheme();
+wireTheme(); watchLoop();
 document.getElementById("hero-logo").innerHTML = LOGO;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const rows = r => r.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join("");

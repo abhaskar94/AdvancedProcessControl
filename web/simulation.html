@@ -40,11 +40,13 @@
         <h3>Model</h3>
         <select id="model-select" aria-label="Saved model"></select>
         <dl class="mw-facts" id="model-facts"></dl>
+        <p class="fit-note" id="fit-note" hidden>Validation fit below 0: predictions worse than the data's mean.</p>
         <div class="sim-btn-row">
           <button class="btn small" id="show-steps" disabled>Step responses</button>
           <a class="btn small" id="download" aria-disabled="true">Download</a>
           <label class="btn small mw-upload">Load file<input id="model-file" type="file" accept=".json,application/json"></label>
           <button class="btn small" id="delete-model" disabled>Delete</button>
+          <a class="btn small" id="to-live" aria-disabled="true" title="Opens Live control with this model: review the tuning, then the go-live checklist">Transfer to process ›</a>
         </div>
       </section>
       <section class="mw-step">

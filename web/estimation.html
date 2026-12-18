@@ -24,11 +24,11 @@
 </main>
 <script type="module">
 import { LOGO } from "/web/logo.js";
-import { siteNav, stageLinks, themeButton, wireTheme } from "/web/theme.js";
+import { siteNav, stageLinks, themeButton, watchLoop, wireTheme } from "/web/theme.js";
 document.getElementById("top").innerHTML = `
   <a class="brand" href="/" title="Home">${LOGO}<div><div class="name">APC tool</div><div class="sub">State estimation</div></div></a>
   <span class="spacer"></span>${siteNav("estimation")}${themeButton()}`;
-wireTheme();
+wireTheme(); watchLoop();
 document.getElementById("steps").innerHTML = stageLinks("estimation");
 </script>
 </body>

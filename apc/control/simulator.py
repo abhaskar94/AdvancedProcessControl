@@ -4,7 +4,9 @@ The plant can differ from the controller's model on purpose: a gain factor per o
 measurement noise, or a different saved model altogether. One control interval per step, at the model's
 sample time; the run goes at a chosen multiple of real time.
 """
+import json
 import math
+import os
 import threading
 import time
 
@@ -29,12 +31,34 @@ def _sig(v, n=4):
     return float(f"{v:.{n}g}") if math.isfinite(v) and v != 0 else v
 
 
+def _within(row, field, word, limit_changed):
+    """Refuse a setpoint (or typed MV value) outside the row's low and high limits."""
+    v, lo, hi = row.get(field), row.get("lo"), row.get("hi")
+    if v is None:
+        return
+    for bad, side, lim in ((lo is not None and v < lo, "below the low limit", lo), (hi is not None and v > hi, "above the high limit", hi)):
+        if bad:
+            if limit_changed:
+                raise ValueError(f"{row['name']}: the {word} {_r(v)} would be {side} {_r(lim)}. Move the {word} first.")
+            raise ValueError(f"{row['name']}: {word} {_r(v)} is {side} {_r(lim)}.")
+
+
+def _clamp(v, lo, hi):
+    if lo is not None:
+        v = max(v, lo)
+    if hi is not None:
+        v = min(v, hi)
+    return v
+
+
 def _r(v, n=6):
     v = float(v)
     return round(v, n) if math.isfinite(v) else None
 
 
 class Sim:
+    CHECK_MV_VALUE = True                  # typed MV values must sit within the MV's limits (Live control reads them instead)
+
     def __init__(self, model_d, plant_d=None):
         self.model_d, self.plant_d = model_d, plant_d or model_d
         self.model = LinearModel(model_d)
@@ -90,8 +114,8 @@ class Sim:
             self.rng = np.random.default_rng(1)
             self.y_now = self._measure()
             for c, cv in enumerate(self.cfg["cvs"]):
-                if cv["sp"] is None:
-                    cv["sp"] = _r(self.y_now[c])
+                if cv["sp"] is None:                       # start at the output, kept within the limits
+                    cv["sp"] = _r(_clamp(float(self.y_now[c]), cv["lo"], cv["hi"]))
             # row k: the outputs measured at k and the inputs applied from k on
             self.h = {"k": [], "y": [], "u": [], "sp": [], "cv_lo": [], "cv_hi": [], "mv_lo": [], "mv_hi": []}
             self.last = None
@@ -171,6 +195,12 @@ class Sim:
                 speed = self.speed
             t0 = time.perf_counter()
             self.tick()
+            if time.time() - getattr(self, "_run_saved", 0) > 30 and self is _sim:   # the run on disk every 30 s
+                self._run_saved = time.time()
+                try:
+                    save_run(self)
+                except OSError:
+                    pass
             wait = (self.model.Ts / speed - (time.perf_counter() - t0)) if speed else 0.0
             time.sleep(max(wait, 0.002))
 
@@ -202,10 +232,13 @@ class Sim:
             self.reset()
 
     def update(self, patch):
-        """Change settings while running: P, M, and fields of mvs[j] / cvs[c]."""
+        """Change settings while running: P, M, and fields of mvs[j] / cvs[c].
+        All or nothing: the change is checked on a copy and applied only if every part is allowed.
+        A CV setpoint must sit within that CV's low and high limits, and a typed MV value within the MV's."""
         num = {"value", "lo", "hi", "dmax", "wmove", "sp", "wsp", "tau", "gain", "dist", "noise"}
         with self.lock:
-            cfg = self.cfg
+            live_cfg = self.cfg
+            cfg = {**live_cfg, "mvs": [dict(r) for r in live_cfg["mvs"]], "cvs": [dict(r) for r in live_cfg["cvs"]]}
             if "P" in patch or "M" in patch:
                 P = int(patch.get("P", cfg["P"])); M = int(patch.get("M", cfg["M"]))
                 if not (1 <= M <= P <= 1000):
@@ -247,6 +280,16 @@ class Sim:
                     lo, hi = row.get("lo"), row.get("hi")
                     if lo is not None and hi is not None and lo > hi:
                         raise ValueError(f"{row['name']}: the low limit is above the high limit.")
+                    if key == "cvs" and ({"sp", "lo", "hi"} & set(ch)):
+                        _within(row, "sp", "setpoint", "sp" not in ch)
+                    if key == "mvs" and self.CHECK_MV_VALUE and row["role"] == "mv" and (
+                            "value" in ch or ({"lo", "hi"} & set(ch) and (not row["auto"] or self.mode == "open"))):
+                        _within(row, "value", "value", "value" not in ch)
+            for key in ("mvs", "cvs"):                          # every part is allowed: apply it
+                for old, new in zip(live_cfg[key], cfg[key]):
+                    old.update(new)
+            live_cfg["P"], live_cfg["M"] = cfg["P"], cfg["M"]
+            cfg = live_cfg
             if patch.get("mode") in ("open", "closed") and patch["mode"] != self.mode:
                 if patch["mode"] == "open":
                     for j, mv in enumerate(cfg["mvs"]):
@@ -288,6 +331,118 @@ class Sim:
                 "gains": [[_r(v) for v in row] for row in G], "stable": m.stable()}
 
 
+# ---------------------------------------------------------------- saved tuning (survives a restart)
+# data/sim/<model id>.json: the horizons, every MV and CV setting, the setpoints, the plant settings, the loop mode
+# and the plant model; written at every change, read when the model is opened again. data/sim/last.json names the
+# model last open, so the page reopens it after a restart.
+SIM_KEEP = {"mvs": ("role", "auto", "value", "lo", "hi", "dmax", "wmove"),
+            "cvs": ("sp", "wsp", "tau", "lo", "hi", "gain", "dist", "noise")}
+
+
+def _tune_dir():
+    return os.path.join(os.path.dirname(store.DIR), "sim")
+
+
+def _tune_path(mid):
+    store._path(mid)                                   # checks the id
+    return os.path.join(_tune_dir(), f"{mid}.json")
+
+
+def _write_json(path, d):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, indent=1)
+    os.replace(tmp, path)
+
+
+def save_tuning(sim):
+    with sim.lock:
+        c = sim.cfg
+        d = {"model": sim.model_d.get("id"), "plant": sim.plant_d.get("id"), "mode": sim.mode, "speed": sim.speed,
+             "P": c["P"], "M": c["M"],
+             "saved": time.strftime("%Y-%m-%dT%H:%M:%S"),
+             **{g: [{"name": r["name"], **{k: r.get(k) for k in SIM_KEEP[g]}} for r in c[g]] for g in SIM_KEEP}}
+    _write_json(_tune_path(d["model"]), d)
+    _write_json(os.path.join(_tune_dir(), "last.json"), {"model": d["model"]})
+
+
+def saved_tuning(mid):
+    """The saved Simulation testing settings of a model, or None."""
+    try:
+        with open(_tune_path(mid), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _restore(sim, d):
+    c = sim.cfg
+    if isinstance(d.get("P"), int) and isinstance(d.get("M"), int) and 1 <= d["M"] <= d["P"] <= 1000 and d["M"] <= 60:
+        c["P"], c["M"] = d["P"], d["M"]
+    for g in SIM_KEEP:
+        saved = {r.get("name"): r for r in d.get(g) or [] if isinstance(r, dict)}
+        for row in c[g]:
+            r = saved.get(row["name"])
+            if r:
+                row.update({k: r[k] for k in SIM_KEEP[g] if k in r})
+    if d.get("mode") in ("open", "closed"):
+        sim.mode = d["mode"]
+    if d.get("speed") in SPEEDS:
+        sim.speed = float(d["speed"])
+    for j, mv in enumerate(c["mvs"]):                 # the run starts again: an MV the controller moves starts where the run does
+        if mv["role"] == "mv" and mv["auto"] and sim.mode == "closed":
+            mv["value"] = float(sim.u[j])
+
+
+def save_run(sim):
+    """The run so far (trends and the model and plant states), so a restart carries on from where it was."""
+    with sim.lock:
+        d = {"model": sim.model_d.get("id"), "plant": sim.plant_d.get("id"), "saved": time.strftime("%Y-%m-%dT%H:%M:%S"),
+             "k": sim.k, "k0": sim.k0, "x": [float(v) for v in sim.x], "xp": [float(v) for v in sim.xp],
+             "u": [float(v) for v in sim.u], "h": sim.h}
+        text = json.dumps(d)
+    path = os.path.join(_tune_dir(), f"{d['model']}.run.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(path + ".tmp", path)
+
+
+def _restore_run(sim):
+    try:
+        store._path(sim.model_d.get("id"))
+        with open(os.path.join(_tune_dir(), f"{sim.model_d['id']}.run.json"), encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return False
+    if d.get("model") != sim.model_d.get("id") or d.get("plant") != sim.plant_d.get("id"):
+        return False
+    if len(d.get("x") or []) != sim.model.n or len(d.get("xp") or []) != sim.plant.n or len(d.get("u") or []) != len(sim.u):
+        return False
+    with sim.lock:
+        sim.x, sim.xp, sim.u = np.array(d["x"], float), np.array(d["xp"], float), np.array(d["u"], float)
+        sim.k, sim.k0 = int(d["k"]), int(d.get("k0", 0))
+        sim.h = {key: list(d["h"].get(key) or []) for key in sim.h}
+        for j, mv in enumerate(sim.cfg["mvs"]):
+            if mv["role"] == "mv" and mv["auto"]:
+                mv["value"] = float(sim.u[j])
+        sim.y_now = sim._measure()
+        sim.status = f"Restored: the run as it was at {str(d.get('saved', ''))[11:16]}."
+    return True
+
+
+def last_model():
+    try:
+        with open(os.path.join(_tune_dir(), "last.json"), encoding="utf-8") as f:
+            mid = json.load(f).get("model")
+        store._path(mid)
+        return mid
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 # ---------------------------------------------------------------- one simulation for the page
 _sim = None
 _slock = threading.Lock()
@@ -296,23 +451,58 @@ _slock = threading.Lock()
 def load(model_id, plant_id=None):
     global _sim
     model_d = store.load(model_id)
+    saved = None
+    if plant_id is None:                                            # opened again: the plant it was tested against
+        saved = saved_tuning(model_d.get("id"))
+        pid = (saved or {}).get("plant")
+        if pid and pid != model_id:
+            try:
+                store.load(pid)
+                plant_id = pid
+            except Exception:
+                pass
     plant_d = store.load(plant_id) if plant_id and plant_id != model_id else None
     sim = Sim(model_d, plant_d)
     with _slock:
         old = _sim
         if old is not None:
             old.control("pause")
-            if old.model_d.get("id") == model_d.get("id"):          # same model, other plant: keep the tuning
-                with old.lock:
-                    sim.cfg["P"], sim.cfg["M"] = old.cfg["P"], old.cfg["M"]
-                    for grp, keys in (("mvs", ("role", "auto", "lo", "hi", "dmax", "wmove")),
-                                      ("cvs", ("wsp", "tau", "lo", "hi", "gain", "noise"))):
-                        for a, b in zip(sim.cfg[grp], old.cfg[grp]):
-                            a.update({k: b[k] for k in keys})
-                    sim.mode = old.mode
-                sim.reset()
+        if old is not None and old.model_d.get("id") == model_d.get("id"):   # same model, other plant: keep the tuning
+            with old.lock:
+                sim.cfg["P"], sim.cfg["M"] = old.cfg["P"], old.cfg["M"]
+                for grp, keys in (("mvs", ("role", "auto", "lo", "hi", "dmax", "wmove")),
+                                  ("cvs", ("wsp", "tau", "lo", "hi", "gain", "noise"))):
+                    for a, b in zip(sim.cfg[grp], old.cfg[grp]):
+                        a.update({k: b[k] for k in keys})
+                sim.mode = old.mode
+            sim.reset()
+        else:
+            saved = saved if saved is not None else saved_tuning(model_d.get("id"))
+            if saved:
+                with sim.lock:
+                    _restore(sim, saved)
+                _restore_run(sim)
         _sim = sim
+    save_tuning(sim)
     return sim.snapshot()
+
+
+def update(patch):
+    sim = current()
+    out = sim.update(patch)
+    save_tuning(sim)
+    return out
+
+
+def control(action, speed=None, mode=None):
+    sim = current()
+    sim.control(action, speed, mode)
+    if mode is not None or action == "reset":
+        save_tuning(sim)
+    if action in ("pause", "step", "reset"):
+        save_run(sim)
+    if speed is not None:
+        save_tuning(sim)
 
 
 def current():
@@ -325,5 +515,5 @@ def current():
 def state(since=None):
     with _slock:
         if _sim is None:
-            return {"loaded": False}
+            return {"loaded": False, "last": last_model()}
     return {"loaded": True, **_sim.snapshot(since)}

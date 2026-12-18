@@ -71,6 +71,12 @@ def make_handler(link):
                 if url.path == "/api/live/state":
                     from apc.control import live
                     return self._json(live.state(int(q["since"][0]) if q.get("since") else None))
+                if url.path == "/api/live/transfer":
+                    from apc.control import live
+                    return self._json(live.transfer_review(link, (q.get("model") or [""])[0]))
+                if url.path == "/api/live/summary":
+                    from apc.control import live
+                    return self._json(live.summary())
                 if url.path == "/api/live/steps":
                     from apc.control import live
                     return self._json(live.current().step_responses())
@@ -144,14 +150,23 @@ def make_handler(link):
                     return self._json(simulator.load(body.get("model"), body.get("plant")))
                 if url.path == "/api/sim/control":
                     from apc.control import simulator
-                    simulator.current().control(body.get("action"), body.get("speed"), body.get("mode"))
+                    simulator.control(body.get("action"), body.get("speed"), body.get("mode"))
                     return self._json({"ok": True})
                 if url.path == "/api/sim/update":
                     from apc.control import simulator
-                    return self._json(simulator.current().update(body))
+                    return self._json(simulator.update(body))
                 if url.path == "/api/live/load":
                     from apc.control import live
                     return self._json(live.load(link, body.get("model")))
+                if url.path == "/api/live/transfer":
+                    from apc.control import live
+                    return self._json(live.transfer(link, body.get("model"), bool(body.get("overwrite", True))))
+                if url.path == "/api/live/confirm":
+                    from apc.control import live
+                    return self._json(live.current().confirm(body.get("step"), bool(body.get("ok", True))))
+                if url.path == "/api/live/from-sim":
+                    from apc.control import live
+                    return self._json(live.from_sim())
                 if url.path == "/api/live/mode":
                     from apc.control import live
                     live.current().set_mode(body.get("mode"))

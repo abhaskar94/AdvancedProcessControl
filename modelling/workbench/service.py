@@ -1,5 +1,13 @@
-"""In-memory service for the local Modeling Workbench page."""
+"""Service for the local Modeling Workbench page.
+
+The dataset, the last result and the settings search are kept in memory and saved in data/session
+(modeling-data.csv as uploaded, modeling.json for the rest) whenever they change, so a restart loses nothing.
+The full results of a search's other rows are not saved; one is fitted again when it is asked for.
+"""
+import json
+import os
 import threading
+import time
 
 from .dataset import read_csv
 from .models import catalog, run_safely
@@ -10,6 +18,63 @@ _dataset = None
 _job = {"state": "empty", "message": "No data loaded."}
 _result = None
 _logs = []
+
+
+# ---------------------------------------------------------------- saved session
+def _session_dir():
+    from apc.control import store
+    return os.path.join(os.path.dirname(store.DIR), "session")
+
+
+def _write(path, data, binary=False):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "wb" if binary else "w", **({} if binary else {"encoding": "utf-8"})) as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
+def save_session():
+    """Write the result, search, job and logs (the dataset is written when it is uploaded)."""
+    with _lock:
+        if _dataset is None:
+            return
+        d = {"data_name": _dataset.name, "saved": time.strftime("%Y-%m-%dT%H:%M:%S"), "job": _job, "result": _result,
+             "logs": _logs[-200:], "search": _search}
+        text = json.dumps(d)
+    try:
+        _write(os.path.join(_session_dir(), "modeling.json"), text)
+    except OSError:
+        pass
+
+
+def restore_session():
+    """At start: the dataset, result and search of the last session, if saved."""
+    global _dataset, _job, _result, _logs, _search, _search_results
+    folder = _session_dir()
+    try:
+        with open(os.path.join(folder, "modeling.json"), encoding="utf-8") as f:
+            d = json.load(f)
+        with open(os.path.join(folder, "modeling-data.csv"), "rb") as f:
+            raw = f.read()
+        ds = read_csv(d.get("data_name") or "dataset.csv", raw)
+    except (OSError, ValueError):
+        return False
+    with _lock:
+        _dataset, _result, _logs = ds, d.get("result"), list(d.get("logs") or [])
+        job = d.get("job") or {"state": "ready", "message": "Data loaded."}
+        if job.get("state") in ("fitting", "searching"):
+            job = {"state": "complete" if _result else "ready", "message": "Stopped by a restart."}
+        _job = job
+        _search = d.get("search")
+        _search_results = []
+        if _search:
+            if _search.get("state") == "running":
+                _search["state"] = "stopped"
+            _search_results = [None] * len(_search.get("rows") or [])
+            if _search.get("shown") is not None and _result is not None and _search["shown"] < len(_search_results):
+                _search_results[_search["shown"]] = _result
+    return True
 
 
 def snapshot():
@@ -30,6 +95,11 @@ def upload(name, raw):
     with _lock:
         _dataset, _result, _logs = ds, None, []
         _job = {"state": "ready", "message": "Data loaded."}
+    try:
+        _write(os.path.join(_session_dir(), "modeling-data.csv"), raw, binary=True)
+    except OSError:
+        pass
+    save_session()
     return ds.summary()
 
 
@@ -99,6 +169,7 @@ def train(req):
                 _job = {"state": "complete", "message": "Fit complete."}
             else:
                 _job = {"state": "error", "message": out["error"]}
+        save_session()
 
     threading.Thread(target=worker, name="model-fit", daemon=True).start()
     return {"ok": True, "message": "Model fit started."}
@@ -196,6 +267,7 @@ def start_search(req):
                 n = _search["done"]
                 _job = {"state": "complete", "message": f"Search {'stopped' if stopped else 'complete'}: "
                         f"best of {n} by {_search['criterion']} is on the trends."}
+        save_session()
 
     threading.Thread(target=worker, name="model-search", daemon=True).start()
     return {"ok": True, "total": _search["total"]}
@@ -208,10 +280,24 @@ def stop_search():
 
 def use_search_row(i):
     global _result, _job
+    i = int(i)
     with _lock:
-        if _search is None or not (0 <= int(i) < len(_search_results)) or _search_results[int(i)] is None:
+        if _search is None or not (0 <= i < len(_search_results)):
             raise ValueError("That search result is not available.")
-        _result = _search_results[int(i)]
-        _search["shown"] = int(i)
+        res, ds, row, req = _search_results[i], _dataset, _search["rows"][i], _search.get("request")
+    if res is None:                                     # not kept over a restart: fit it again with its settings
+        if not (req and row.get("ok") and ds is not None):
+            raise ValueError("That search result is not available.")
+        r = dict(req)
+        r["params"] = {**(req.get("params") or {}), **(row.get("settings") or {})}
+        out = run_safely(ds, r, lambda m: None)
+        if not out["ok"]:
+            raise ValueError(out["error"])
+        res = out["result"]
+    with _lock:
+        _search_results[i] = res
+        _result = res
+        _search["shown"] = i
         _job = {"state": "complete", "message": "Search result shown on the trends."}
-        return {"ok": True}
+    save_session()
+    return {"ok": True}

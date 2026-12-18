@@ -1,5 +1,5 @@
 import { LOGO } from "/web/logo.js";
-import { cssVar, siteNav, wireTheme } from "/web/theme.js";
+import { badFits, cssVar, fitLines, siteNav, watchLoop, wireTheme } from "/web/theme.js";
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
@@ -74,6 +74,7 @@ function render() {
   ["#run", "#step", "#reset", "#show-steps", "#delete-model"].forEach(id => $(id).disabled = !on);
   $("#download").setAttribute("aria-disabled", String(!on));
   if (on) $("#download").href = `/api/models/${s.model.id}`; else $("#download").removeAttribute("href");
+  if (!on) { $("#to-live").setAttribute("aria-disabled", "true"); $("#to-live").removeAttribute("href"); $("#fit-note").hidden = true; }
   const st = $("#sim-state");
   if (!on) {
     st.textContent = models.length ? "No model loaded" : "No saved models"; st.className = "mw-state";
@@ -93,10 +94,12 @@ function render() {
 }
 function renderFacts() {
   const s = snap, m = models.find(x => x.id === s.model.id) || {}, c = s.config;
-  const fit = (m.fit_val || []).map((v, i) => `${esc(m.outputs[i])} ${v === null || v === undefined ? "—" : `${fmt(v)}%`}`).join("<br>");
+  const fit = fitLines(m);
   $("#model-facts").innerHTML = [["Name", esc(m.name || s.model.name || "")], ["From", `${esc(m.library || "File")} ${esc(m.structure || "")}`], ["Sample time", `${s.Ts} s`],
     ["Form", `${m.kind === "ss" ? "State space" : "Transfer functions"}, ${s.model.states} states`], ["Validation fit", fit || "—"],
     ...(m.note ? [["Note", esc(m.note)]] : [])].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
+  $("#fit-note").hidden = !badFits(m).length;
+  $("#to-live").href = `/live?model=${encodeURIComponent(s.model.id)}&transfer=1`; $("#to-live").setAttribute("aria-disabled", "false");
   $("#P-time").textContent = `steps · ${dur(c.P * s.Ts)}`; $("#M-time").textContent = `moves · ${dur(c.M * s.Ts)}`;
   const sv = s.solve;
   $("#ctrl-facts").innerHTML = [["Move every", `${s.Ts} s (the model's sample time)`], ["Settling", `${dur(c.settle_steps * s.Ts)} (95%, slowest pair)`],
@@ -109,9 +112,9 @@ function renderFacts() {
 const MV_COLS = [["value", "Value"], ["lo", "Low"], ["hi", "High"], ["dmax", "Max move"], ["wmove", "Move weight"]];
 const CV_COLS = [["sp", "Setpoint"], ["wsp", "SP weight"], ["tau", "Response (s)"], ["lo", "Low"], ["hi", "High"]];
 const PLANT_COLS = [["gain", "Gain ×"], ["dist", "Disturbance"], ["noise", "Noise"]];
-const TIPS = { value: "Value applied. Typed values apply in manual, open loop and for disturbance variables.", lo: "Low limit", hi: "High limit",
+const TIPS = { value: "Value applied. Typed values apply in manual, open loop and for disturbance variables; MV values stay between Low and High.", lo: "Low limit", hi: "High limit",
   dmax: "Largest change in one control interval. Blank: no limit.", wmove: "Move weight: bigger means the MV moves less.",
-  sp: "Setpoint. Blank: no setpoint, limits only.", wsp: "Setpoint weight: bigger means this setpoint has more priority. 0: limits only.",
+  sp: "Setpoint, between Low and High. Blank: no setpoint, limits only.", wsp: "Setpoint weight: bigger means this setpoint has more priority. 0: limits only.",
   tau: "Response time: time constant of the reference path from the measurement to the setpoint. 0: straight to the setpoint.",
   gain: "Plant gain over the controller model's gain, for this output.", dist: "Step added to the measured value.", noise: "Standard deviation of measurement noise." };
 function cell(group, i, key, v) { return `<td><input class="sim-in" data-g="${group}" data-i="${i}" data-k="${key}" type="number" step="any" value="${num(v)}" title="${TIPS[key]}" aria-label="${TIPS[key]}"${["lo", "hi", "dmax", "sp"].includes(key) ? ` placeholder="none"` : ""}></td>`; }
@@ -291,13 +294,14 @@ function wire() {
 async function act(body) { try { await post("/api/sim/control", body); await poll(); } catch (e) { toast(e.message); } }
 
 async function init() {
-  $("#mw-logo").innerHTML = LOGO; $("#site-nav").outerHTML = siteNav("simulation"); wireTheme(); wire();
+  $("#mw-logo").innerHTML = LOGO; $("#site-nav").outerHTML = siteNav("simulation"); wireTheme(); watchLoop(); wire();
   try {
     await loadModels();
     const want = new URLSearchParams(location.search).get("model");
     const s = await api("/api/sim/state");
     if (want && (!s.loaded || s.model.id !== want) && models.some(m => m.id === want)) await useModel(want);
     else if (s.loaded) await poll(true);
+    else if (s.last && models.some(m => m.id === s.last)) await useModel(s.last);
     else if (models.length) await useModel(models[0].id);
     else render();
   } catch (e) { toast(e.message); }

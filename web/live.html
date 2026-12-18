@@ -35,7 +35,11 @@
 <main class="sim-layout">
   <aside class="mw-sidebar card sim-side" aria-label="Process, model, signals and controller">
     <div class="mw-sidebody">
-      <section class="mw-step" aria-labelledby="p-h">
+      <section class="mw-step live-check" id="check-sec" aria-labelledby="g-h" hidden>
+        <h3 id="g-h">Go-live checklist</h3>
+        <ol class="live-checklist" id="checklist"></ol>
+      </section>
+      <section class="mw-step" id="sec-connect" aria-labelledby="p-h">
         <h3 id="p-h">Process</h3>
         <form class="live-conn" id="conn">
           <label for="ep">OPC UA endpoint</label>
@@ -46,24 +50,35 @@
           <p class="pr-status" role="status" aria-live="polite"><span class="dot" id="c-dot"></span><span id="c-text">Not connected.</span></p>
         </form>
       </section>
-      <section class="mw-step" aria-labelledby="m-h">
+      <section class="mw-step" id="sec-model" aria-labelledby="m-h">
         <h3 id="m-h">Model</h3>
         <select id="model-select" aria-label="Saved model"></select>
         <dl class="mw-facts" id="model-facts"></dl>
+        <p class="fit-note" id="fit-note" hidden>Validation fit below 0: predictions worse than the data's mean.</p>
         <div class="sim-btn-row">
           <button class="btn small" id="show-steps" disabled>Step responses</button>
           <a class="btn small" id="download" aria-disabled="true">Download</a>
         </div>
       </section>
-      <section class="mw-step" aria-labelledby="s-h">
+      <section class="mw-step" id="sec-signals" aria-labelledby="s-h">
         <h3 id="s-h">Signals</h3>
         <div id="signals" class="live-signals"><p class="mw-muted">No model loaded.</p></div>
         <p class="mw-muted mw-note" id="signals-note">MV: the setpoint tag the controller writes. CV: the measurement it reads, smoothed by a first-order filter (time constant, s; 0: none).</p>
       </section>
-      <section class="mw-step" aria-labelledby="k-h">
+      <section class="mw-step" id="sec-start" aria-labelledby="b-h" hidden>
+        <h3 id="b-h">Bumpless start</h3>
+        <label class="live-track"><input type="checkbox" id="track"> Setpoints follow the process until the loop closes</label>
+        <table class="live-start" id="start-table"></table>
+        <p class="mw-muted mw-note" id="start-note"></p>
+        <div class="sim-btn-row live-start-row"><button class="btn small" id="start-ok" type="button">Confirm start values</button>
+          <small class="mw-muted" id="start-state" role="status" aria-live="polite"></small></div>
+      </section>
+      <section class="mw-step" id="sec-tuning" aria-labelledby="k-h">
         <h3 id="k-h">Controller</h3>
         <div class="mw-param-row"><label for="P">Prediction horizon</label><span class="sim-hz"><input id="P" type="number" min="1" max="1000" step="1"><small id="P-time"></small></span></div>
         <div class="mw-param-row"><label for="M">Control horizon</label><span class="sim-hz"><input id="M" type="number" min="1" max="60" step="1"><small id="M-time"></small></span></div>
+        <div class="live-from-sim"><button class="btn small" id="from-sim" type="button" disabled>Review Simulation testing tuning</button>
+          <small class="mw-muted" id="from-sim-note" role="status" aria-live="polite"></small></div>
         <dl class="mw-facts" id="ctrl-facts"></dl>
       </section>
       <section class="mw-step" aria-labelledby="r-h">

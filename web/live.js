@@ -1,5 +1,5 @@
 import { LOGO } from "/web/logo.js";
-import { cssVar, siteNav, wireTheme } from "/web/theme.js";
+import { badFits, cssVar, fitLines, siteNav, wireTheme } from "/web/theme.js";
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
@@ -39,8 +39,9 @@ async function loadModels() {
 async function useModel(id) {
   if (!id) return;
   try {
-    await post("/api/live/load", { model: id });
+    const r = await post("/api/live/load", { model: id });
     modelId = id; hist = null;
+    if (r.tuned_from_sim) toast("Tuning from Simulation testing.");
     history.replaceState(null, "", `/live?model=${encodeURIComponent(id)}`);
     await poll(true);
   } catch (e) { toast(e.message); if (modelId) $("#model-select").value = modelId; }
@@ -85,15 +86,17 @@ function render() {
     $("#mv-charts").innerHTML = $("#cv-charts").innerHTML = `<div class="mw-chart-empty">No model loaded.</div>`;
     $("#mv-table").innerHTML = $("#cv-table").innerHTML = ""; $("#signals").innerHTML = `<p class="mw-muted">No model loaded.</p>`;
     $("#mv-charts").dataset.key = $("#cv-charts").dataset.key = "";
+    $("#fit-note").hidden = true; $("#from-sim").disabled = true; $("#from-sim-note").textContent = "";
+    $("#check-sec").hidden = $("#sec-start").hidden = true;
     renderModes();
     return;
   }
   document.body.dataset.mode = s.mode;
   const st = $("#live-state");
   st.textContent = s.mode === "off" ? "Off" : `${s.mode === "closed" ? "Closed loop" : "Advisory"} · ${s.status}`;
-  st.className = `mw-state ${/error|refused|no good|no connection|not mapped/i.test(s.status) ? "error" : s.mode === "closed" ? "fitting" : "ready"}`;
+  st.className = `mw-state ${/error|refused|no good|no connection|not mapped/i.test(s.status) ? "error" : s.mode === "closed" ? "ready" : "fitting"}`;
   $("#clock").textContent = s.t ? `Process time ${clockOf(s.t)}` : "Process time —";
-  renderModes(); renderFacts(); renderSignals(); syncInputs(); renderCharts();
+  renderModes(); renderFacts(); renderSignals(); syncInputs(); renderCharts(); renderChecklist(); renderStart();
 }
 function unmapped() { if (!snap) return []; return [...snap.config.mvs, ...snap.config.cvs].filter(r => !r.tag).map(r => r.name); }
 function renderModes() {
@@ -101,7 +104,8 @@ function renderModes() {
   $$("#modes [data-mode]").forEach(b => {
     const m = b.dataset.mode, onIt = m === mode;
     b.classList.toggle("on", onIt); b.setAttribute("aria-checked", String(onIt));
-    b.disabled = !snap || (m === "advisory" && mode === "off" && (!connected() || gaps.length)) || (m === "closed" && mode !== "advisory" && mode !== "closed");
+    b.disabled = !snap || (m === "advisory" && mode === "off" && (!connected() || gaps.length)) || (m === "closed" && mode !== "closed" && (mode !== "advisory" || todo().length > 0));
+    if (m === "closed") b.title = mode === "closed" ? "" : todo().length ? `Finish the checklist first: ${todo().join(", ")}` : mode !== "advisory" ? "Run in Advisory first" : "";
   });
   const al = snap?.alert, note = $("#mode-note");
   note.classList.toggle("bad", !!al); note.title = al ? al.why : "";
@@ -111,10 +115,12 @@ function renderModes() {
 }
 function renderFacts() {
   const s = snap, m = models.find(x => x.id === s.model.id) || {}, c = s.config;
-  const fit = (m.fit_val || []).map((v, i) => `${esc(m.outputs[i])} ${v === null || v === undefined ? "—" : `${fmt(v)}%`}`).join("<br>");
+  const fit = fitLines(m);
   $("#model-facts").innerHTML = [["Name", esc(m.name || s.model.name || "")], ["From", `${esc(m.library || "File")} ${esc(m.structure || "")}`], ["Sample time", `${s.Ts} s`],
     ["Form", `${m.kind === "ss" ? "State space" : "Transfer functions"}, ${s.model.states} states`], ["Validation fit", fit || "—"]]
     .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
+  $("#fit-note").hidden = !badFits(m).length;
+  renderFromSim();
   $("#P-time").textContent = `steps · ${dur(c.P * s.Ts)}`; $("#M-time").textContent = `moves · ${dur(c.M * s.Ts)}`;
   const sv = s.solve;
   const sp = s.proc_speed, slow = sp && s.mode !== "off" && sp * (s.poll_s || 1) > s.Ts * 1.05;
@@ -168,7 +174,7 @@ async function update(patch, field) {
 const MV_COLS = [["lo", "Low"], ["hi", "High"], ["dmax", "Max move"], ["wmove", "Move weight"]];
 const CV_COLS = [["sp", "Setpoint"], ["wsp", "SP weight"], ["tau", "Response (s)"], ["lo", "Low"], ["hi", "High"]];
 const TIPS = { lo: "Low limit", hi: "High limit", dmax: "Largest change in one control interval. Blank: no limit.", wmove: "Move weight: bigger means the MV moves less.",
-  sp: "Setpoint. Blank: no setpoint, limits only.", wsp: "Setpoint weight: bigger means this setpoint has more priority. 0: limits only.",
+  sp: "Setpoint, between Low and High. Blank: no setpoint, limits only.", wsp: "Setpoint weight: bigger means this setpoint has more priority. 0: limits only.",
   tau: "Response time: time constant of the reference path from the measurement to the setpoint. 0: straight to the setpoint." };
 function cell(group, i, key, v) { return `<td><input class="sim-in" data-g="${group}" data-i="${i}" data-k="${key}" type="number" step="any" value="${num(v)}" title="${TIPS[key]}" aria-label="${TIPS[key]}"${["lo", "hi", "dmax", "sp"].includes(key) ? ` placeholder="none"` : ""}></td>`; }
 function buildTables() {
@@ -195,6 +201,11 @@ async function commit(inp) {
 }
 function syncInputs(force = false) {
   const c = snap.config;
+  const follow = !!snap.tracking;
+  $$('.sim-table .sim-in[data-g="cvs"][data-k="sp"]').forEach(inp => {
+    inp.readOnly = follow; inp.title = follow ? "Follows the process until the loop closes (Bumpless start)." : TIPS.sp;
+    if (follow) inp.dataset.dirty = "";
+  });
   $$(".sim-table .sim-in[data-g]").forEach(inp => {
     if (!force && (document.activeElement === inp || inp.dataset.dirty)) return;
     inp.value = num(c[inp.dataset.g][+inp.dataset.i][inp.dataset.k]); inp.classList.remove("bad");
@@ -357,11 +368,127 @@ async function setMode(mode) {
   if (!snap || mode === snap.mode) return;
   if (mode === "closed") {
     const mvs = snap.config.mvs.filter(m => m.role === "mv" && m.auto).map(m => `${m.name} → ${tagOf(m.tag)?.name || m.tag}`);
-    if (!confirm(`Close the loop? Every ${snap.Ts} s the controller writes:\n${mvs.join("\n")}`)) return;
+    const bad = badFits(models.find(x => x.id === snap.model.id) || {});
+    const warn = bad.length ? `\n\nValidation fit below 0 (predictions worse than the data's mean):\n${bad.join("\n")}` : "";
+    const sps = snap.config.cvs.filter(c => c.sp !== null && c.wsp > 0).map(c => `${c.name}: ${fmt(c.sp)}`);
+    const start = sps.length ? `\n\nSetpoints held at:\n${sps.join("\n")}` : "";
+    if (!confirm(`Switch APC on (Closed loop)? Every ${snap.Ts} s the controller writes:\n${mvs.join("\n")}${start}${warn}`)) return;
   }
   try { await post("/api/live/mode", { mode }); sigKey = ""; await poll(); } catch (e) { toast(e.message); }
 }
+// ---------------------------------------------------------------- tuning from Simulation testing
+function renderFromSim() {
+  const i = snap.sim_tuning || {}, b = $("#from-sim"), n = $("#from-sim-note");
+  const closed = snap.mode === "closed";
+  b.disabled = !i.ok || closed;
+  n.textContent = !i.ok ? i.why : i.matches ? "Same as Simulation testing." : closed ? "Differs from Simulation testing. Locked in Closed loop."
+    : i.same_model ? "Differs from Simulation testing." : `Differs from Simulation testing (model ${i.from}).`;
+  b.title = "Horizons, weights, limits, max moves and response times. Not tags, smoothing or setpoints.";
+}
+// ---------------------------------------------------------------- Transfer to process: review, then the checklist
+const KEPT = "Not changed: tags, smoothing, setpoints, MV/DV roles and Auto/Manual.";
+function dlg(title, html) {
+  $("#dialog-title").textContent = title; $("#dialog-body").innerHTML = html;
+  $("#mw-dialog").dataset.view = "transfer"; if (!$("#mw-dialog").open) $("#mw-dialog").showModal();
+}
+async function review(id, arrived = false) {
+  if (snap && !snap.checklist && !arrived) {
+    try { await post("/api/live/from-sim"); toast("Tuning from Simulation testing."); await poll(); syncInputs(true); } catch (e) { toast(e.message); }
+    return;
+  }
+  let r;
+  try { r = await api(`/api/live/transfer?model=${encodeURIComponent(id)}`); }
+  catch (e) { toast(e.message); if (arrived) await openModel(id); return; }
+  if (!r.ok) {
+    dlg("Transfer to process", `<p>${esc(r.why)}</p><div class="mw-dialog-actions"><button class="btn primary" id="t-close" type="button">Close</button></div>`);
+    $("#t-close").onclick = () => $("#mw-dialog").close();
+    if (arrived && /no tuning/i.test(r.why)) await openModel(id);
+    return;
+  }
+  if (!r.exists) return doTransfer(id, true, `Tuning from Simulation testing: ${r.changes.length} settings.`);
+  if (!r.changes.length) return doTransfer(id, false, "Live control already has Simulation testing's tuning.");
+  const src = r.saved ? `saved ${r.saved.replace("T", " ").slice(0, 16)}` : "open now";
+  const show = v => v === null || v === undefined ? "none" : Number.isInteger(v) ? String(v) : esc(String(+(+v).toPrecision(6)));
+  dlg("Overwrite controller settings?", `<p>Live control already has settings for <b>${esc(r.model_name)}</b>. Simulation testing (${esc(src)}${r.same_model ? "" : `, model ${esc(r.from)}`}) changes ${r.changes.length}:</p>
+    <div class="live-review"><table><thead><tr><th>Variable</th><th>Setting</th><th>Live control now</th><th>From Simulation testing</th></tr></thead><tbody>
+    ${r.changes.map(c => `<tr><td class="var">${c.kind ? `<span class="mw-chart-tag">${c.kind}</span> ` : ""}${brk(c.var)}</td><td>${esc(c.field)}</td><td>${show(c.now)}</td><td class="new">${show(c.new)}</td></tr>`).join("")}
+    </tbody></table></div><p>${KEPT}</p>
+    <div class="mw-dialog-actions"><button class="btn" id="t-keep" type="button">Keep current settings</button><button class="btn primary" id="t-over" type="button">Overwrite controller settings</button></div>`);
+  $("#mw-dialog").classList.add("wide");
+  $("#t-keep").onclick = () => doTransfer(id, false, "Current settings kept.");
+  $("#t-over").onclick = () => doTransfer(id, true, `Overwritten: ${r.changes.length} settings from Simulation testing.`);
+}
+async function doTransfer(id, overwrite, msg) {
+  try {
+    await post("/api/live/transfer", { model: id, overwrite });
+    if ($("#mw-dialog").open && $("#mw-dialog").dataset.view === "transfer") $("#mw-dialog").close();
+    modelId = id; hist = null; history.replaceState(null, "", `/live?model=${encodeURIComponent(id)}`);
+    await loadModels(); await poll(true); syncInputs(true); toast(msg);
+  } catch (e) { toast(e.message); }
+}
+async function openModel(id) {
+  const s = await api("/api/live/state");
+  if (!s.loaded || s.model.id !== id) await useModel(id); else await poll(true);
+}
+const todo = () => (snap?.checklist || []).filter(i => !i.done && !["advisory", "closed"].includes(i.id)).map(i => i.label);
+const SEC = { tuning: "#sec-tuning", connect: "#sec-connect", signals: "#sec-signals", start: "#sec-start", remote: "#sec-connect", advisory: "#modes", closed: "#modes" };
+function goTo(id) {
+  const el = $(SEC[id]); if (!el) return;
+  el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+}
+async function confirmStep(step) {
+  try { await post("/api/live/confirm", { step }); await poll(); } catch (e) { toast(e.message); }
+}
+const ACTION = {
+  tuning: ["Review tuning", () => review(snap.model.id)],
+  connect: ["Connect", () => { goTo("connect"); $("#go").focus(); }],
+  signals: ["Signals checked", () => confirmStep("signals")],
+  start: ["Review start values", () => goTo("start")],
+  remote: null,
+  advisory: ["Start Advisory", () => setMode("advisory")],
+  closed: ["Switch APC on", () => setMode("closed")],
+};
+let ckKey = "";
+function renderChecklist() {
+  const list = snap.checklist;
+  $("#check-sec").hidden = !list;
+  if (!list) return;
+  const cur = list.find(i => !i.done), key = JSON.stringify([list, snap.mode]);
+  if (key === ckKey) return;
+  ckKey = key;
+  $("#checklist").innerHTML = list.map(i => {
+    const now = i === cur, a = now && (i.id === "signals" && unmapped().length ? ["Map signals", () => goTo("signals")] : ACTION[i.id]);
+    const blocked = now && i.id === "closed" && snap.mode !== "advisory";
+    return `<li class="${i.done ? "done" : ""}${now ? " now" : ""}" data-id="${i.id}"><span class="tick" aria-hidden="true"></span>
+      <span class="lbl"><a href="#" data-go="${i.id}">${esc(i.label)}</a><span class="sr">${i.done ? " (done)" : now ? " (next)" : ""}</span></span>
+      ${!i.done && i.why ? `<span class="why">${esc(i.why)}</span>` : ""}
+      ${a && !blocked ? `<button class="btn small ${i.id === "closed" ? "" : "primary"} act" type="button" data-act="${i.id}">${a[0]}</button>` : ""}</li>`;
+  }).join("") + (list.every(i => i.done) ? `<li class="done-all"><span></span><span class="why">APC on: the controller writes the MVs every ${snap.Ts} s.</span></li>` : "");
+  $$("#checklist [data-go]").forEach(a => a.onclick = e => { e.preventDefault(); goTo(a.dataset.go); });
+  $$("#checklist [data-act]").forEach(b => b.onclick = () => b.dataset.act === "signals" && unmapped().length ? goTo("signals") : ACTION[b.dataset.act][1]());
+}
+function renderStart() {
+  const rows = snap.start;
+  $("#sec-start").hidden = !rows;
+  if (!rows) return;
+  const tr = $("#track"); if (document.activeElement !== tr) tr.checked = !!snap.track;
+  const head = `<thead><tr><th>Variable</th><th title="On the process: the MV's setpoint tag, the CV's measurement">Process</th><th title="Where the controller starts: the MV value, the CV setpoint">Controller</th></tr></thead>`;
+  $("#start-table").innerHTML = head + "<tbody>" + rows.map(r => `<tr class="${r.note ? "has-note" : ""}"><th><span class="mw-chart-tag">${r.kind}</span> ${brk(r.name)}${r.tag ? `<small>${esc(r.tag)}</small>` : ""}</th>
+    <td>${fmt(r.process)}</td><td>${r.kind === "CV" ? (r.ctrl === null ? "none" : `SP ${fmt(r.ctrl)}`) : fmt(r.ctrl)}</td></tr>${r.note ? `<tr class="note"><td colspan="3">${esc(r.note)}</td></tr>` : ""}`).join("") + "</tbody>";
+  const st = (snap.checklist || []).find(i => i.id === "start"), ready = (snap.checklist || []).filter(i => ["tuning", "connect", "signals"].includes(i.id)).every(i => i.done);
+  const ok = $("#start-ok");
+  ok.hidden = !st || st.done || snap.mode === "closed"; ok.disabled = !ready; ok.classList.toggle("primary", ready);
+  ok.title = ready ? "The controller starts from these values" : "Finish the steps above it in the checklist first";
+  $("#start-state").textContent = !st ? "" : st.done ? (snap.mode === "closed" ? "" : "Confirmed.") : ready ? "" : "After the signals are checked.";
+  $("#start-note").textContent = snap.mode === "closed" ? "Loop closed: setpoints held where they were, then as typed." :
+    snap.track ? "MV values come from their setpoint tags. CV setpoints follow the measurements; they hold when the loop closes." :
+    "MV values come from their setpoint tags. CV setpoints as typed in the tuning table.";
+}
 function wire() {
+  $("#from-sim").onclick = () => snap && review(snap.model.id);
+  $("#track").onchange = e => update({ track: e.target.checked });
+  $("#start-ok").onclick = () => confirmStep("start");
   const wins = () => $("#windows").replaceChildren(...WINDOWS.map(([v, t]) => { const b = document.createElement("button"); b.textContent = t; b.classList.toggle("on", v === viewW); b.onclick = () => { viewW = v; wins(); if (snap) renderCharts(); }; return b; }));
   wins();
   $$("#modes [data-mode]").forEach(b => b.onclick = () => setMode(b.dataset.mode));
@@ -399,10 +526,16 @@ async function init() {
   await pollProc(); setInterval(pollProc, 1000);
   try {
     await loadModels();
-    const want = new URLSearchParams(location.search).get("model");
+    const qs = new URLSearchParams(location.search), want = qs.get("model");
     const s = await api("/api/live/state");
-    if (want && (!s.loaded || s.model.id !== want) && models.some(m => m.id === want)) await useModel(want);
+    if (want && qs.get("transfer") && models.some(m => m.id === want)) {
+      history.replaceState(null, "", `/live?model=${encodeURIComponent(want)}`);
+      if (s.loaded) await poll(true);
+      await review(want, true);
+    }
+    else if (want && (!s.loaded || s.model.id !== want) && models.some(m => m.id === want)) await useModel(want);
     else if (s.loaded) await poll(true);
+    else if (s.last && models.some(m => m.id === s.last)) await useModel(s.last);
     else if (models.length) await useModel(models[0].id);
     else render();
   } catch (e) { toast(e.message); }

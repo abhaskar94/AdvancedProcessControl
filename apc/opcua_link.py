@@ -8,6 +8,7 @@ The asyncio client runs in its own thread; the web server calls the thread-safe 
 """
 import asyncio
 import datetime as dt
+import os
 import threading
 import time
 from collections import deque
@@ -45,6 +46,82 @@ class Link:
         self._want = False
         self._client = None
         self._nodes = {}
+        self.rec_path = None            # the recording is also appended to this CSV, and read back at start
+        self._pending = None            # rows read back from it, placed once the tags are known
+
+    # ---- the recording on disk -------------------------------------------
+    @staticmethod
+    def _head(t):
+        return (f"{t['name']} [{t['unit']}]" if t["unit"] else t["name"]).replace(",", " ")
+
+    @staticmethod
+    def _line(ts, vals):
+        stamp = dt.datetime.fromtimestamp(ts, dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+        return stamp + "," + ",".join("" if v is None else f"{v:.6g}" for v in vals) + "\n"
+
+    def preload(self):
+        """At start: read the saved recording; its rows go in front of the new ones once connected."""
+        if not self.rec_path or not os.path.exists(self.rec_path):
+            return 0
+        with open(self.rec_path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        if len(lines) < 2:
+            return 0
+        heads, rows = lines[0].split(",")[1:], []
+        for ln in lines[1:]:
+            parts = ln.split(",")
+            try:
+                ts = dt.datetime.strptime(parts[0], "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=dt.timezone.utc).timestamp()
+                rows.append((ts, [float(p) if p not in ("", "None") else None for p in parts[1:]]))
+            except (ValueError, IndexError):
+                continue
+        self._pending = (heads, rows)
+        return len(rows)
+
+    def _rotate(self):
+        if self.rec_path and os.path.exists(self.rec_path) and os.path.getsize(self.rec_path) > 0:
+            base, ext = os.path.splitext(self.rec_path)
+            os.replace(self.rec_path, f"{base}-{time.strftime('%Y%m%d-%H%M%S')}{ext}")
+
+    def _rewrite(self):
+        """The whole recording to the file, under the current tags' header."""
+        if not self.rec_path:
+            return
+        byid = {t["id"]: t for t in self.tags}
+        os.makedirs(os.path.dirname(self.rec_path), exist_ok=True)
+        tmp = self.rec_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("timestamp," + ",".join(self._head(byid[i]) for i in self.row_ids) + "\n")
+            f.writelines(self._line(ts, vals) for ts, vals in self.rows)
+        os.replace(tmp, self.rec_path)
+
+    def _append(self, ts, vals):
+        if self.rec_path:
+            try:
+                with open(self.rec_path, "a", encoding="utf-8") as f:
+                    f.write(self._line(ts, vals))
+            except OSError:
+                pass
+
+    def _start_recording(self, tags_changed):
+        """Called once the tags are known: put back the saved rows if they fit these tags, else start a new file."""
+        byid = {t["id"]: t for t in self.tags}
+        if self._pending is not None:
+            heads, rows = self._pending
+            self._pending = None
+            col = {h: k for k, h in enumerate(heads)}
+            idx = [col.get(self._head(byid[i])) for i in self.row_ids]
+            if any(k is not None for k in idx):
+                first = self.rows[0][0] if self.rows else float("inf")
+                old = [(ts, [vals[k] if k is not None and k < len(vals) else None for k in idx]) for ts, vals in rows if ts < first]
+                self.rows.extendleft(reversed(old[-(self.rows.maxlen - len(self.rows)):]))
+                if heads != [self._head(byid[i]) for i in self.row_ids]:
+                    self._rotate()
+                self._rewrite()
+                return
+        if tags_changed or not (self.rec_path and os.path.exists(self.rec_path)):
+            self._rotate()
+            self._rewrite()
 
     # ---- called from the web server ------------------------------------
     def connect(self, endpoint):
@@ -94,6 +171,9 @@ class Link:
     def clear_recording(self):
         with self.lock:
             self.rows.clear()
+            self._rotate()                  # the cleared rows stay on disk, under the clearing time
+            if self.tags:
+                self._rewrite()
 
     def recording_csv(self, min_rows=1):
         """The recording as CSV text: a timestamp column (process time, UTC) and one column per numeric tag."""
@@ -139,9 +219,14 @@ class Link:
             with self.lock:
                 self.tags, self._nodes = tags, nodes
                 ids = [t["id"] for t in tags if t["numeric"] and t["name"] != "ClientHeartbeat"]
-                if ids != self.row_ids:
+                changed = ids != self.row_ids
+                if changed:
                     self.row_ids = ids
                     self.rows.clear()
+                try:
+                    self._start_recording(changed)
+                except OSError:
+                    pass
                 self.status = "connected"
                 self.message = f"Connected to {self.endpoint}: {len(tags)} tags."
             if "ClientName" in byname:
@@ -168,6 +253,7 @@ class Link:
                            else None for i in self.row_ids]
                     if not self.rows or latest > self.rows[-1][0]:
                         self.rows.append((latest, row))
+                        self._append(latest, row)
                 if hb:
                     count = (count + 1) % 4_000_000_000
                     await self._raw_write(hb, count)

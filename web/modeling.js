@@ -1,5 +1,5 @@
 import { LOGO } from "/web/logo.js";
-import { cssVar, siteNav, wireTheme } from "/web/theme.js";
+import { cssVar, siteNav, watchLoop, wireTheme } from "/web/theme.js";
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const el = (tag, props = {}, children = []) => {
@@ -403,7 +403,7 @@ function openMetrics(){if(!state.result){toast("No model trained.");return;}cons
 
 // ---------------------------------------------------------------- start
 async function init(){
-  $("#mw-logo").innerHTML=LOGO; $("#site-nav").outerHTML=siteNav("modeling"); wireTheme();
+  $("#mw-logo").innerHTML=LOGO; $("#site-nav").outerHTML=siteNav("modeling"); wireTheme(); watchLoop();
   makeWindows();
   $("#split").oninput=()=>{$("#split-value").textContent=`${$("#split").value}%`;const d=state.dataset;if(!d)return;const b=d.t0+(d.t1-d.t0)*$("#split").value/100;
     periods.val=subtract(periods.val,[d.t0,b]);periods.test=subtract(periods.test,[d.t0,b]);periods.train=[[d.t0,b]];updatePeriods();renderCharts();};
