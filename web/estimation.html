@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -6,30 +6,91 @@
 <title>State estimation · APC tool</title>
 <script>document.documentElement.dataset.theme=(()=>{try{return localStorage.getItem("apc-theme")||"dark"}catch(e){return "dark"}})()</script>
 <link rel="stylesheet" href="/web/style.css">
+<link rel="stylesheet" href="/web/modeling.css">
+<link rel="stylesheet" href="/web/estimation.css">
 </head>
-<body class="home-page">
-<header class="top" id="top"></header>
-<main class="home one">
-  <section class="card home-card" aria-labelledby="h-st">
-    <div class="stage-kicker">Not built yet</div>
-    <h2 id="h-st">State estimation</h2>
-    <p>Soft sensors and state estimators for unmeasured variables.</p>
-    <dl class="home-status">
-      <div><dt>Soft sensors</dt><dd>Data-driven, hybrid (mechanistic plus data) and mechanistic</dd></div>
-      <div><dt>Estimators</dt><dd>Kalman filter, extended Kalman filter (EKF), moving horizon estimation (MHE)</dd></div>
-      <div><dt>Libraries</dt><dd>do-mpc (EKF, MHE), GEKKO (MHE)</dd></div>
-    </dl>
-    <div class="home-actions" id="steps"></div>
+<body class="modeling-page est-page">
+<header class="mw-top">
+  <a class="mw-brand" href="/" title="Home">
+    <span id="mw-logo" class="mw-logo"></span><span><b>State estimation</b><small>Kalman filters for saved models: build, test, save</small></span>
+  </a>
+  <nav class="mw-steps" aria-label="Workflow">
+    <button type="button" data-go="setup">Setup</button><span class="mw-step-arrow" aria-hidden="true">›</span>
+    <button type="button" data-go="tune">Tune</button><span class="mw-step-arrow" aria-hidden="true">›</span>
+    <button type="button" data-go="results">Results</button>
+  </nav>
+  <span class="spacer"></span>
+  <b id="est-state" class="mw-state" role="status" aria-live="polite">No filter built</b>
+  <nav class="site-nav" id="site-nav" aria-label="Sections"></nav>
+  <button class="btn theme-btn" id="theme-btn" type="button"></button>
+</header>
+
+<nav class="mw-toolbar" aria-label="Test shown">
+  <span>Test</span>
+  <div class="seg" id="tests" role="radiogroup" aria-label="Test shown">
+    <button data-test="data" role="radio" type="button">Recorded data</button><button data-test="sim" role="radio" type="button">Simulated process</button>
+  </div>
+  <label class="check" id="cmp-toggle"><input id="show-without" type="checkbox" checked> Show without filter</label>
+  <span class="spacer"></span><span class="mw-dataset-summary" id="test-note"></span>
+</nav>
+
+<main class="mw-layout">
+  <aside class="mw-sidebar card" aria-label="Workflow step">
+    <div class="mw-panel" data-panel="setup">
+      <header><h2>Setup</h2><span class="hint">Model, library and estimator</span></header>
+      <div class="mw-sidebody">
+        <section class="mw-step"><h3>Model</h3><select id="model-select" class="est-select" aria-label="Saved model"></select>
+          <dl class="mw-facts" id="model-facts"></dl></section>
+        <section class="mw-step"><h3>Library</h3><div id="library-list" class="mw-library-list"></div></section>
+        <section class="mw-step"><h3>Estimator</h3><select id="structure-select" aria-label="Estimator"></select>
+          <button class="mw-theory-link" id="theory" type="button">ⓘ Theory &amp; equations</button><p id="structure-about" class="mw-about"></p></section>
+        <section class="mw-step"><h3>Saved filters for this model</h3><div id="saved-list" class="est-saved"></div></section>
+      </div>
+      <footer class="mw-panel-foot"><button class="btn primary mw-next" id="to-tune" type="button" disabled>Next: Tune ›</button></footer>
+    </div>
+
+    <div class="mw-panel" data-panel="tune" hidden>
+      <header><h2>Tune</h2><span class="hint">Standard deviations, in each variable's units</span></header>
+      <div class="mw-sidebody">
+        <section class="mw-step"><h3>Measurement noise (R)</h3><div id="meas"></div><p class="mw-muted mw-note" id="meas-note"></p></section>
+        <section class="mw-step"><h3>Process noise (Q)</h3><div id="proc"></div><p class="mw-muted mw-note">Per move. Higher: trusts the measurements more, the model less.</p></section>
+        <section class="mw-step"><h3>Estimated disturbance (Q)</h3>
+          <div class="mw-param-row"><label for="disturbance">Acts</label><select id="disturbance"></select></div>
+          <div id="drift"></div><p class="mw-muted mw-note" id="drift-note"></p></section>
+        <section class="mw-step"><h3>Tests</h3>
+          <div class="mw-param-row"><label for="ahead">Recorded data: predict ahead</label><span><input id="ahead" type="number" min="1" max="500" step="1" value="10"> steps</span></div>
+          <div id="load"></div><p class="mw-muted mw-note">Simulated process: a load added to each input, unseen by the controller.</p></section>
+      </div>
+      <footer class="mw-panel-foot"><div class="mw-foot-row"><button class="btn mw-back" data-go="setup" type="button">‹ Setup</button><button class="btn primary" id="build" type="button">Build and test</button></div></footer>
+    </div>
+
+    <div class="mw-panel" data-panel="results" hidden>
+      <header><h2>Results</h2><span class="hint" id="results-hint">No filter built</span></header>
+      <div class="mw-sidebody">
+        <p class="est-stale" id="stale" hidden>Settings changed since this filter was built.</p>
+        <section class="mw-step"><h3>Filter</h3><dl class="mw-facts est-facts" id="filter-facts"></dl></section>
+        <section class="mw-step"><h3 id="score-title">Test</h3><div id="score"></div></section>
+      </div>
+      <footer class="mw-panel-foot">
+        <button class="btn primary mw-next" id="save" type="button" disabled>Save filter</button>
+        <a class="btn primary mw-next" id="to-sim" hidden>Use in Simulation testing ›</a>
+        <div class="mw-foot-row"><button class="btn mw-back" data-go="tune" type="button">‹ Tune</button><button class="btn" id="details" type="button">Q, R and gain</button></div>
+      </footer>
+    </div>
+  </aside>
+
+  <section class="mw-data-column" aria-labelledby="left-title">
+    <div class="mw-column-head"><div><h2 id="left-title">Inputs and disturbances</h2><small id="left-sub"></small></div></div>
+    <div class="mw-charts" id="left-charts"></div>
+  </section>
+  <section class="mw-data-column" aria-labelledby="right-title">
+    <div class="mw-column-head"><div><h2 id="right-title">Outputs</h2><small id="right-sub"></small></div></div>
+    <div class="mw-charts" id="right-charts"></div>
   </section>
 </main>
-<script type="module">
-import { LOGO } from "/web/logo.js";
-import { siteNav, stageLinks, themeButton, watchLoop, wireTheme } from "/web/theme.js";
-document.getElementById("top").innerHTML = `
-  <a class="brand" href="/" title="Home">${LOGO}<div><div class="name">APC tool</div><div class="sub">State estimation</div></div></a>
-  <span class="spacer"></span>${siteNav("estimation")}${themeButton()}`;
-wireTheme(); watchLoop();
-document.getElementById("steps").innerHTML = stageLinks("estimation");
-</script>
+
+<dialog id="mw-dialog" class="mw-dialog"><form method="dialog"><button class="mw-dialog-close" aria-label="Close">×</button></form><h2 id="dialog-title"></h2><div id="dialog-body"></div></dialog>
+<div id="mw-toast" class="mw-toast" role="status" aria-live="polite"></div>
+<script type="module" src="/web/estimation.js"></script>
 </body>
 </html>

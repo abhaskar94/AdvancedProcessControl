@@ -144,6 +144,21 @@ def preview(req):
     return out
 
 
+def resampled(names, Ts, most):
+    """The loaded data at a sample time, evenly spaced and never thinned: (name, t, X), at most the last `most` samples.
+    None with no data loaded."""
+    with _lock:
+        ds = _dataset
+    if ds is None:
+        return None
+    gone = [n for n in names if n not in ds.numeric]
+    if gone:
+        raise ValueError(f"The data in Modeling has no {', '.join(gone)}.")
+    t0, t1 = float(ds.t[0]), float(ds.t[-1])
+    grid, X = ds.resample(names, max(t0, t1 - (most - 1) * Ts), t1, Ts)
+    return ds.name, grid, X
+
+
 def train(req):
     global _job, _result, _logs
     with _lock:

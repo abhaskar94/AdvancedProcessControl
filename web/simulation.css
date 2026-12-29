@@ -75,3 +75,9 @@
 /* number fields: no spin arrows, so the digits get the whole field */
 .sim-in::-webkit-inner-spin-button, .sim-in::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
 .sim-in[type=number] { -moz-appearance:textfield; appearance:textfield; }
+/* the estimator choice */
+.sim-page .sim-est { display:grid; grid-template-columns:auto minmax(0,1fr); }
+.sim-page .sim-est label { white-space:nowrap; }
+.sim-page .sim-est select { width:100%; max-width:none; text-overflow:ellipsis; }
+.sim-est-note:empty { display:none; } .sim-est-note { margin:2px 0 6px; } .sim-est-note.warn { color:var(--warn); }
+#load-table { margin-top:6px; }

@@ -1,13 +1,13 @@
 import { LOGO } from "/web/logo.js";
-import { badFits, cssVar, fitLines, siteNav, watchLoop, wireTheme } from "/web/theme.js";
+import { badFits, biasFact, cssVar, fitLines, renderEstimator, wireFilterWindow, siteNav, watchLoop, wireTheme } from "/web/theme.js";
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
 const brk = s => esc(s).replace(/_/g, "_<wbr>");
 const SPEEDS = [[1, "1×"], [5, "5×"], [20, "20×"], [60, "60×"], [0, "Max"]];
-const WINDOWS = [[600, "10 min"], [1800, "30 min"], [3600, "1 h"], [14400, "4 h"]];
+const WINDOWS = [[10, "10 s"], [60, "1 min"], [600, "10 min"], [1800, "30 min"], [3600, "1 h"], [14400, "4 h"]];
 
-let models = [], snap = null, hist = null, modelId = null, plantId = null, viewW = 1800, timer = null, toastTimer;
+let models = [], snap = null, hist = null, modelId = null, plantId = null, viewW = 1800, viewFor = null, timer = null, toastTimer;
 
 async function api(url, options) {
   const r = await fetch(url, options); const body = await r.json();
@@ -19,7 +19,7 @@ function toast(msg) { const t = $("#mw-toast"); t.textContent = msg; t.classList
 const num = v => v === null || v === undefined || v === "" ? "" : String(+(+v).toPrecision(5));
 function fmt(v) { if (v === null || v === undefined || !Number.isFinite(+v)) return "—"; const a = Math.abs(v); return a >= 1000 ? (+v).toFixed(0) : a >= 100 ? (+v).toFixed(1) : a >= 10 ? (+v).toFixed(2) : a >= 1 ? (+v).toFixed(3) : (+v).toPrecision(3); }
 function clock(s) { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}`; }
-function dur(s) { return s >= 7200 ? `${(s / 3600).toFixed(1)} h` : s >= 120 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`; }
+function dur(s) { return s >= 7200 ? `${(s / 3600).toFixed(1)} h` : s >= 120 ? `${Math.round(s / 60)} min` : s >= 10 || Number.isInteger(s) ? `${Math.round(s)} s` : `${+s.toFixed(2)} s`; }
 
 // ---------------------------------------------------------------- models
 async function loadModels() {
@@ -56,12 +56,15 @@ async function poll(full = false) {
     if (!s.loaded) { snap = null; render(); return; }
     const restarted = !hist || s.k < (hist.lastK ?? 0) || s.model.id !== hist.model || s.plant.id !== hist.plant;
     if (restarted && !full && since !== null) return poll(true);
-    if (restarted) hist = { model: s.model.id, plant: s.plant.id, k: [], y: [], u: [], sp: [], cv_lo: [], cv_hi: [], mv_lo: [], mv_hi: [] };
+    if (restarted) hist = { model: s.model.id, plant: s.plant.id, k: [], y: [], est: [], u: [], sp: [], cv_lo: [], cv_hi: [], mv_lo: [], mv_hi: [] };
     for (const key of Object.keys(s.rows)) hist[key].push(...s.rows[key]);
     const keep = 20000; if (hist.k.length > keep) for (const key of Object.keys(s.rows)) hist[key].splice(0, hist.k.length - keep);
     hist.lastK = s.k;
     const first = !snap || restarted;
     snap = s; modelId = s.model.id; plantId = s.plant.id === s.model.id ? null : s.plant.id;
+    if (first && viewFor !== modelId) {                          // about 60 moves in view when a model is opened
+      viewFor = modelId; viewW = (WINDOWS.find(([v]) => v >= 60 * s.Ts) || WINDOWS.at(-1))[0]; showWindows();
+    }
     if (first) { $("#model-select").value = modelId; renderPlantSelect(); buildTables(); }
     render();
   } catch (e) { $("#sim-state").textContent = e.message; $("#sim-state").className = "mw-state error"; }
@@ -80,7 +83,7 @@ function render() {
     st.textContent = models.length ? "No model loaded" : "No saved models"; st.className = "mw-state";
     $("#model-facts").innerHTML = models.length ? "" : `<div><dt>Models</dt><dd>None saved. <a href="/modeling">Modeling ›</a></dd></div>`;
     $("#mv-charts").innerHTML = $("#cv-charts").innerHTML = `<div class="mw-chart-empty">No model loaded.</div>`;
-    $("#mv-table").innerHTML = $("#cv-table").innerHTML = $("#plant-table").innerHTML = "";
+    $("#mv-table").innerHTML = $("#cv-table").innerHTML = $("#plant-table").innerHTML = $("#load-table").innerHTML = "";
     $("#mv-charts").dataset.key = $("#cv-charts").dataset.key = "";
     return;
   }
@@ -102,9 +105,10 @@ function renderFacts() {
   $("#to-live").href = `/live?model=${encodeURIComponent(s.model.id)}&transfer=1`; $("#to-live").setAttribute("aria-disabled", "false");
   $("#P-time").textContent = `steps · ${dur(c.P * s.Ts)}`; $("#M-time").textContent = `moves · ${dur(c.M * s.Ts)}`;
   const sv = s.solve;
-  $("#ctrl-facts").innerHTML = [["Move every", `${s.Ts} s (the model's sample time)`], ["Settling", `${dur(c.settle_steps * s.Ts)} (95%, slowest pair)`],
-    ["Solver", snap.mode === "open" ? "None: open loop" : sv && sv.solver ? `${{ qpoases: "qpOASES", osqp: "OSQP", scipy: "SciPy SLSQP" }[sv.solver] || sv.solver} · ${sv.ms} ms` : "—"],
-    ["Bias", sv ? sv.bias.map((v, i) => `${esc(c.cvs[i].name)} ${fmt(v)}`).join("<br>") : "—"]]
+  renderEstimator(s);
+  $("#ctrl-facts").innerHTML = [["Move every", `${s.Ts} s (the model's sample time)`], ["Settling", s.model.stable ? `${dur(c.settle_steps * s.Ts)} (95%, slowest pair)` : "Does not settle by itself"],
+    ["Solver", snap.mode === "open" ? "None: open loop" : sv && sv.solver ? `${{ qpoases: "qpOASES", daqp: "DAQP", scipy: "SciPy SLSQP" }[sv.solver] || sv.solver} · ${sv.ms} ms` : "—"],
+    biasFact(s, fmt)]
     .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
 }
 
@@ -116,7 +120,7 @@ const TIPS = { value: "Value applied. Typed values apply in manual, open loop an
   dmax: "Largest change in one control interval. Blank: no limit.", wmove: "Move weight: bigger means the MV moves less.",
   sp: "Setpoint, between Low and High. Blank: no setpoint, limits only.", wsp: "Setpoint weight: bigger means this setpoint has more priority. 0: limits only.",
   tau: "Response time: time constant of the reference path from the measurement to the setpoint. 0: straight to the setpoint.",
-  gain: "Plant gain over the controller model's gain, for this output.", dist: "Step added to the measured value.", noise: "Standard deviation of measurement noise." };
+  gain: "Plant gain over the controller model's gain, for this output.", dist: "Step added to the measured value.", noise: "Standard deviation of measurement noise.", load: "Added to the input on its way to the plant. The controller does not see it." };
 function cell(group, i, key, v) { return `<td><input class="sim-in" data-g="${group}" data-i="${i}" data-k="${key}" type="number" step="any" value="${num(v)}" title="${TIPS[key]}" aria-label="${TIPS[key]}"${["lo", "hi", "dmax", "sp"].includes(key) ? ` placeholder="none"` : ""}></td>`; }
 function buildTables() {
   const c = snap.config;
@@ -126,6 +130,7 @@ function buildTables() {
     `<tr><th>${brk(cv.name)}</th><td class="num sim-pv" data-i="${i}"></td>${CV_COLS.map(([k]) => cell("cvs", i, k, cv[k])).join("")}</tr>`).join("")}</tbody>`;
   $("#plant-table").innerHTML = `<thead><tr><th>Output</th>${PLANT_COLS.map(([k, n]) => `<th title="${TIPS[k]}">${n}</th>`).join("")}</tr></thead><tbody>${c.cvs.map((cv, i) =>
     `<tr><th>${brk(cv.name)}</th>${PLANT_COLS.map(([k]) => cell("cvs", i, k, cv[k])).join("")}</tr>`).join("")}</tbody>`;
+  $("#load-table").innerHTML = `<thead><tr><th>Input</th><th title="${TIPS.load}">Load</th></tr></thead><tbody>${c.mvs.map((mv, i) => `<tr><th>${brk(mv.name)}</th>${cell("mvs", i, "load", mv.load)}</tr>`).join("")}</tbody>`;
   $$(".sim-in[data-g]").forEach(inp => {
     inp.addEventListener("change", () => commit(inp));
     inp.addEventListener("keydown", e => { if (e.key === "Enter") inp.blur(); if (e.key === "Escape") { inp.dataset.dirty = ""; syncInputs(true); inp.blur(); } });
@@ -212,7 +217,7 @@ function draw(canvas, kind, i) {
   c.fillStyle = cssVar("--panel-2"); c.fillRect(X(now), T, W - R - X(now), ph);
   for (let j = 0; j < 3; j++) { const y = T + ph * j / 2, v = ymax - (ymax - ymin) * j / 2; c.strokeStyle = GRID; c.lineWidth = 1; c.beginPath(); c.moveTo(L, y); c.lineTo(W - R, y); c.stroke(); c.fillStyle = AXIS; c.textAlign = "right"; c.fillText(fmt(v), L - 5, y); }
   c.textAlign = "center"; c.fillStyle = AXIS;
-  c.fillText(`−${dur(viewW)}`, L + 18, T + ph + B / 2); c.fillText("now", X(now), T + ph + B / 2); c.textAlign = "right"; c.fillText(`+${dur(fut)}`, W - R, T + ph + B / 2);
+  c.fillText(`−${dur(viewW)}`, L + 18, T + ph + B / 2); c.fillText("now", X(now), T + ph + B / 2); c.textAlign = "right"; if (W - R - X(now) > 55) c.fillText(`+${dur(fut)}`, W - R, T + ph + B / 2);
   c.strokeStyle = AXIS; c.setLineDash([2, 3]); c.beginPath(); c.moveTo(X(now), T); c.lineTo(X(now), T + ph); c.stroke(); c.setLineDash([]);
   const line = (ts, ys, color, { dash = [], width = 1.5, step = false, extend = null } = {}) => {
     if (!ys) return; c.strokeStyle = color; c.lineWidth = width; c.setLineDash(dash); c.beginPath(); let on = false, py = null;
@@ -233,6 +238,7 @@ function draw(canvas, kind, i) {
   if (sp) line([...ht, now], [...sp, row.wsp > 0 ? row.sp : null], OK, { width: 1.2, step: true });
   if (fr) line([now, ...pt], [nowV, ...fr], OK, { width: 1.2, dash: [2, 2] });
   line([...ht, now], [...meas, nowV], cssVar("--meas"), { step: kind === "mv", width: 1.6 });
+  if (kind === "cv" && snap.est) line(ht, hist.est.map(r => r[i]), cssVar("--est"), { width: 1.4 });
   if (fy) line([now, ...pt], [nowV, ...fy], cssVar("--pred"), { dash: [6, 3], width: 1.8, step: kind === "mv" });
   c.restore();
 }
@@ -261,10 +267,12 @@ function drawStep(canvas, ys, Ts) {
 }
 
 // ---------------------------------------------------------------- wiring
+function showWindows() {
+  $("#windows").replaceChildren(...WINDOWS.map(([v, t]) => { const b = document.createElement("button"); b.textContent = t; b.classList.toggle("on", v === viewW); b.onclick = () => { viewW = v; showWindows(); if (snap) renderCharts(); }; return b; }));
+}
 function wire() {
   $("#speeds").replaceChildren(...SPEEDS.map(([v, t]) => { const b = document.createElement("button"); b.textContent = t; b.dataset.speed = v; b.title = v ? `${v} times real time` : "As fast as the solver allows"; b.onclick = () => act({ speed: v }); return b; }));
-  const wins = () => $("#windows").replaceChildren(...WINDOWS.map(([v, t]) => { const b = document.createElement("button"); b.textContent = t; b.classList.toggle("on", v === viewW); b.onclick = () => { viewW = v; wins(); if (snap) renderCharts(); }; return b; }));
-  wins();
+  showWindows();
   $("#run").onclick = () => act({ action: snap?.running ? "pause" : "run" });
   $("#step").onclick = () => act({ action: "step" });
   $("#reset").onclick = () => act({ action: "reset" });
@@ -274,6 +282,8 @@ function wire() {
   for (const id of ["P", "M"]) $("#" + id).addEventListener("change", async () => {
     try { await post("/api/sim/update", { P: +$("#P").value, M: +$("#M").value }); await poll(); } catch (e) { toast(e.message); syncInputs(true); }
   });
+  $("#est").onchange = async e => { try { await post("/api/sim/update", { est: e.target.value || null }); } catch (err) { toast(err.message); } e.target.blur(); await poll(); };
+  wireFilterWindow("/api/sim", (title, html) => { $("#dialog-title").textContent = title; $("#dialog-body").innerHTML = html; $("#mw-dialog").classList.add("wide"); $("#mw-dialog").showModal(); });
   $("#show-steps").onclick = showSteps;
   $("#model-file").onchange = async e => {
     const f = e.target.files[0]; e.target.value = ""; if (!f) return;
@@ -297,13 +307,17 @@ async function init() {
   $("#mw-logo").innerHTML = LOGO; $("#site-nav").outerHTML = siteNav("simulation"); wireTheme(); watchLoop(); wire();
   try {
     await loadModels();
-    const want = new URLSearchParams(location.search).get("model");
+    const qs = new URLSearchParams(location.search), want = qs.get("model"), est = qs.get("estimator");
     const s = await api("/api/sim/state");
     if (want && (!s.loaded || s.model.id !== want) && models.some(m => m.id === want)) await useModel(want);
     else if (s.loaded) await poll(true);
     else if (s.last && models.some(m => m.id === s.last)) await useModel(s.last);
     else if (models.length) await useModel(models[0].id);
     else render();
+    if (est && snap?.model.id === want) {                      // arrived from State estimation with a filter
+      history.replaceState(null, "", `/simulation?model=${encodeURIComponent(want)}`);
+      await post("/api/sim/update", { est }); await poll(); toast(`Model state from: ${snap.est?.name || "filter"}`);
+    }
   } catch (e) { toast(e.message); }
 }
 init();

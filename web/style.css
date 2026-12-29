@@ -7,7 +7,7 @@
   --accent-text: #ffd84d; --input-bg: var(--input-bg); --process-bg: #081020; --svg-card: #0d1626; --svg-value: #ffffff;
   --shadow: rgba(0,0,0,.5); --backdrop: rgba(4,8,16,.7);
   --alarm-text: #ffd9d7; --alarm-bg: #4a1517; --alarm-bg-2: #2a0f12;
-  --grid: #22314d; --grid-2: #17253a; --axis: #9aa8bf; --cross: #c7d0dc; --meas: #58aaff; --pred: #f08a4b;
+  --grid: #22314d; --grid-2: #17253a; --axis: #9aa8bf; --cross: #c7d0dc; --meas: #58aaff; --pred: #f08a4b; --est: #c39bff;
   --event: rgba(255,216,77,.7); --logo-tile: transparent;
   color-scheme: dark;
   --radius: 10px;
@@ -335,7 +335,7 @@ body.panning, body.panning .trend.sm canvas { cursor: grabbing; user-select: non
   --input-bg: #ffffff; --process-bg: #e4eaf2; --svg-card: #ffffff; --svg-value: #172231;
   --shadow: rgba(20,35,60,.18); --backdrop: rgba(20,30,45,.45);
   --alarm-text: #8a1f1b; --alarm-bg: #fbd9d7; --alarm-bg-2: #fff1f0;
-  --grid: #dbe2ec; --grid-2: #e9eef5; --axis: #52627a; --cross: #52627a; --meas: #2b7fe0; --pred: #dd5f14;
+  --grid: #dbe2ec; --grid-2: #e9eef5; --axis: #52627a; --cross: #52627a; --meas: #2b7fe0; --pred: #dd5f14; --est: #7c4ddb;
   --event: rgba(178,111,0,.75); --logo-tile: #101a2c;
   color-scheme: light;
 }

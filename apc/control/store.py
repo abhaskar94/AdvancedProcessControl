@@ -1,4 +1,5 @@
 """Saved models: one JSON file each, in data/models next to the program (kept out of git)."""
+import hashlib
 import json
 import os
 import re
@@ -16,6 +17,12 @@ def _path(mid):
     if not re.fullmatch(r"m-[0-9]{8}-[0-9]{6}(-[0-9]+)?", str(mid)):
         raise ValueError("Unknown model.")
     return os.path.join(DIR, f"{mid}.json")
+
+
+def model_sha(d):
+    """The model's identity: its content without its id, name and dates."""
+    body = {k: v for k, v in d.items() if k not in ("id", "name", "saved")}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def save(d, name=None):

@@ -1,9 +1,11 @@
 """Offline closed-loop simulation: a controller on one saved model, a plant from the same or another model.
 
-The plant can differ from the controller's model on purpose: a gain factor per output, a step disturbance,
-measurement noise, or a different saved model altogether. One control interval per step, at the model's
+The controller's state comes from a saved Kalman filter (State estimation) or, without one, from the model alone.
+The plant can differ from the controller's model on purpose: a gain factor per output, a step disturbance, a load on an
+input that the controller does not see, measurement noise, or a different saved model altogether. One control interval per step, at the model's
 sample time; the run goes at a chosen multiple of real time.
 """
+import bisect
 import json
 import math
 import os
@@ -12,7 +14,7 @@ import time
 
 import numpy as np
 
-from . import store
+from . import estimator, store
 from .lti import LinearModel
 from .mpc import LinearMPC
 
@@ -69,9 +71,11 @@ class Sim:
         self.pu = [self.plant.inputs.index(n) if n in self.plant.inputs else None for n in self.model.inputs]
         self.py = [self.plant.outputs.index(n) for n in self.model.outputs]
         self.mpc = LinearMPC(self.model)
+        self.stable = self.model.stable()
         self.lock = threading.RLock()
         self.running, self.speed, self.mode = False, 20, "closed"
         self.thread, self.last = None, None
+        self.est, self.est_d = None, None
         self.cfg = self._defaults()
         self.reset()
 
@@ -88,14 +92,32 @@ class Sim:
             mvs.append({"name": v["name"], "role": "mv", "auto": True, "value": float(m.u_op[j]),
                         "lo": _sig(lo - 0.1 * span) if lo is not None else None,
                         "hi": _sig(hi + 0.1 * span) if hi is not None else None,
-                        "dmax": _sig(0.1 * span, 3), "wmove": 1.0, "span": span})
+                        "dmax": _sig(0.1 * span, 3), "wmove": 1.0, "span": span, "load": 0.0})
         cvs = []
         for c, v in enumerate(d["outputs"]):
             lo, hi = v.get("lo"), v.get("hi")
             span = _span(lo, hi, max(abs(m.y_op[c]) * 0.2, 1.0))
             cvs.append({"name": v["name"], "sp": None, "wsp": 1.0, "tau": 0.0, "lo": None, "hi": None,
                         "span": span, "gain": 1.0, "dist": 0.0, "noise": 0.0})
-        return {"P": P, "M": M, "settle_steps": settle, "mvs": mvs, "cvs": cvs}
+        return {"P": P, "M": M, "settle_steps": settle, "mvs": mvs, "cvs": cvs, "est": None}
+
+    # ------------------------------------------------------------ the estimator
+    def use_estimator(self, eid):
+        """Take the state from this saved Kalman filter; None: from the model alone. It starts at rest at the measurement."""
+        d = estimator.load(eid) if eid else None
+        if d is not None and d["model_sha256"] != store.model_sha(self.model_d):
+            raise ValueError("That estimator was built for another model.")
+        k = estimator.Kalman(self.model, d) if d is not None else None
+        with self.lock:
+            if k is not None:
+                k.start(self.y_now, self.u)
+            self.est, self.est_d, self.cfg["est"] = k, d, eid or None
+
+    def _est_info(self):
+        if self.est is None:
+            return None
+        return {"id": self.cfg["est"], "e": None if self.est.e is None else [_r(v) for v in self.est.e], "name": self.est_d.get("name"), "y": [_r(v) for v in self.est.output(self.u)],
+                "kind": self.est.s["disturbance"], "d": [[n, _r(v)] for n, v in zip(self.est.names(), self.est.dist)]}
 
     def reset(self):
         """Back to the start: inputs at the model's operating point, steady, setpoints at the outputs there.
@@ -108,7 +130,7 @@ class Sim:
                 cv["sp"] = None
             self.u = u0.copy()
             self.x = self.model.steady_state(u0)
-            self.xp = self.plant.steady_state(self._plant_u(u0))
+            self.xp = self.plant.steady_state(self._plant_u(u0, load=False))
             self.k = 0
             self.k0 = 0
             self.rng = np.random.default_rng(1)
@@ -117,15 +139,18 @@ class Sim:
                 if cv["sp"] is None:                       # start at the output, kept within the limits
                     cv["sp"] = _r(_clamp(float(self.y_now[c]), cv["lo"], cv["hi"]))
             # row k: the outputs measured at k and the inputs applied from k on
-            self.h = {"k": [], "y": [], "u": [], "sp": [], "cv_lo": [], "cv_hi": [], "mv_lo": [], "mv_hi": []}
+            if self.est is not None:
+                self.est.start(self.y_now, self.u)
+            self.h = {"k": [], "y": [], "est": [], "u": [], "sp": [], "cv_lo": [], "cv_hi": [], "mv_lo": [], "mv_hi": []}
             self.last = None
             self.status = "Ready."
 
-    def _plant_u(self, u):
+    def _plant_u(self, u, load=True):
+        """The inputs as the plant feels them: with the loads the controller does not see."""
         pu = self.plant.u_op.copy()
         for j, idx in enumerate(self.pu):
             if idx is not None:
-                pu[idx] = u[j]
+                pu[idx] = u[j] + (float(self.cfg["mvs"][j].get("load") or 0) if load else 0.0)
         return pu
 
     def _measure(self):
@@ -143,6 +168,7 @@ class Sim:
     def _record(self, y):
         h, f = self.h, lambda v: None if v is None else float(v)
         h["k"].append(self.k)
+        h["est"].append([_r(v) for v in self.est.output(self.u)] if self.est is not None else [None] * len(y))
         h["y"].append([_r(v) for v in y]); h["u"].append([_r(v) for v in self.u])
         h["sp"].append([f(cv["sp"]) if (cv["wsp"] or 0) > 0 else None for cv in self.cfg["cvs"]])
         h["cv_lo"].append([f(cv["lo"]) for cv in self.cfg["cvs"]]); h["cv_hi"].append([f(cv["hi"]) for cv in self.cfg["cvs"]])
@@ -157,7 +183,12 @@ class Sim:
     def tick(self):
         with self.lock:
             y = self.y_now
-            cfg = self.cfg
+            cfg, est = self.cfg, self.est
+            if est is not None:                                      # measured with the inputs of the interval before
+                est.correct(y, self.u)
+                self.x, y_now = est.x, est.output(self.u)
+            else:
+                y_now = y
             u_last = self.u.copy()
             closed = self.mode == "closed"
             for j, mv in enumerate(cfg["mvs"]):                      # manual MVs and DVs take the value set
@@ -165,7 +196,7 @@ class Sim:
                     u_last[j] = float(mv["value"])
             solve_cfg = dict(cfg, mvs=[dict(mv, auto=closed and mv["auto"]) for mv in cfg["mvs"]])
             try:
-                res = self.mpc.solve(self.x, u_last, y, solve_cfg)
+                res = self.mpc.solve(self.x, u_last, y_now, solve_cfg, est)
                 self.status = res["status"] if closed else "Open loop: inputs as set."
             except Exception as e:                                   # keep the plant running, hold the MVs
                 res = None
@@ -182,7 +213,11 @@ class Sim:
                              "bias": res["bias"]}
             # the plant and the controller's model both move one interval with the new inputs
             self.xp = self.plant.step(self.xp, self._plant_u(self.u))
-            self.x = self.model.step(self.x, self.u)
+            if est is not None:
+                est.predict(self.u)
+                self.x = est.x
+            else:
+                self.x = self.model.step(self.x, self.u)
             self.k += 1
             self.y_now = self._measure()
 
@@ -235,7 +270,9 @@ class Sim:
         """Change settings while running: P, M, and fields of mvs[j] / cvs[c].
         All or nothing: the change is checked on a copy and applied only if every part is allowed.
         A CV setpoint must sit within that CV's low and high limits, and a typed MV value within the MV's."""
-        num = {"value", "lo", "hi", "dmax", "wmove", "sp", "wsp", "tau", "gain", "dist", "noise"}
+        num = {"value", "lo", "hi", "dmax", "wmove", "sp", "wsp", "tau", "gain", "dist", "noise", "load"}
+        if "est" in patch and (patch["est"] or None) != self.cfg.get("est"):
+            self.use_estimator(patch["est"])
         with self.lock:
             live_cfg = self.cfg
             cfg = {**live_cfg, "mvs": [dict(r) for r in live_cfg["mvs"]], "cvs": [dict(r) for r in live_cfg["cvs"]]}
@@ -301,7 +338,7 @@ class Sim:
     def snapshot(self, since=None):
         with self.lock:
             h = self.h
-            i0 = 0 if since is None else max(0, int(since) + 1 - self.k0)
+            i0 = 0 if since is None else bisect.bisect_right(h["k"], int(since))      # moves can be skipped: not k - k0
             rows = {k: v[i0:] for k, v in h.items()}
             last = self.last
             pred = None
@@ -318,7 +355,9 @@ class Sim:
                     "mode": self.mode, "status": self.status, "config": cfg, "rows": rows, "pred": pred,
                     "solve": None if last is None else {"ms": round(last["ms"], 1), "solver": last["solver"],
                                                         "ok": last["ok"], "bias": [_r(v) for v in last["bias"]]},
-                    "model": {"id": self.model_d.get("id"), "name": self.model_d.get("name"), "states": self.model.n},
+                    "model": {"id": self.model_d.get("id"), "name": self.model_d.get("name"), "states": self.model.n,
+                              "stable": self.stable},
+                    "est": self._est_info(), "estimators": [{"id": e["id"], "name": e["name"]} for e in estimator.listing(self.model_d)],
                     "plant": {"id": self.plant_d.get("id"), "name": self.plant_d.get("name")}}
 
     def step_responses(self, horizon_steps=None):
@@ -335,7 +374,7 @@ class Sim:
 # data/sim/<model id>.json: the horizons, every MV and CV setting, the setpoints, the plant settings, the loop mode
 # and the plant model; written at every change, read when the model is opened again. data/sim/last.json names the
 # model last open, so the page reopens it after a restart.
-SIM_KEEP = {"mvs": ("role", "auto", "value", "lo", "hi", "dmax", "wmove"),
+SIM_KEEP = {"mvs": ("role", "auto", "value", "lo", "hi", "dmax", "wmove", "load"),
             "cvs": ("sp", "wsp", "tau", "lo", "hi", "gain", "dist", "noise")}
 
 
@@ -360,7 +399,7 @@ def save_tuning(sim):
     with sim.lock:
         c = sim.cfg
         d = {"model": sim.model_d.get("id"), "plant": sim.plant_d.get("id"), "mode": sim.mode, "speed": sim.speed,
-             "P": c["P"], "M": c["M"],
+             "P": c["P"], "M": c["M"], "est": c.get("est"),
              "saved": time.strftime("%Y-%m-%dT%H:%M:%S"),
              **{g: [{"name": r["name"], **{k: r.get(k) for k in SIM_KEEP[g]}} for r in c[g]] for g in SIM_KEEP}}
     _write_json(_tune_path(d["model"]), d)
@@ -377,6 +416,14 @@ def saved_tuning(mid):
         return None
 
 
+def _restore_est(sim, eid):
+    """The estimator used last time, if it is still saved and still fits."""
+    try:
+        sim.use_estimator(eid)
+    except ValueError:
+        sim.use_estimator(None)
+
+
 def _restore(sim, d):
     c = sim.cfg
     if isinstance(d.get("P"), int) and isinstance(d.get("M"), int) and 1 <= d["M"] <= d["P"] <= 1000 and d["M"] <= 60:
@@ -387,6 +434,7 @@ def _restore(sim, d):
             r = saved.get(row["name"])
             if r:
                 row.update({k: r[k] for k in SIM_KEEP[g] if k in r})
+    _restore_est(sim, d.get("est"))
     if d.get("mode") in ("open", "closed"):
         sim.mode = d["mode"]
     if d.get("speed") in SPEEDS:
@@ -401,6 +449,7 @@ def save_run(sim):
     with sim.lock:
         d = {"model": sim.model_d.get("id"), "plant": sim.plant_d.get("id"), "saved": time.strftime("%Y-%m-%dT%H:%M:%S"),
              "k": sim.k, "k0": sim.k0, "x": [float(v) for v in sim.x], "xp": [float(v) for v in sim.xp],
+             "est": sim.cfg.get("est"), "xa": None if sim.est is None else [float(v) for v in sim.est.xa],
              "u": [float(v) for v in sim.u], "h": sim.h}
         text = json.dumps(d)
     path = os.path.join(_tune_dir(), f"{d['model']}.run.json")
@@ -425,10 +474,17 @@ def _restore_run(sim):
         sim.x, sim.xp, sim.u = np.array(d["x"], float), np.array(d["xp"], float), np.array(d["u"], float)
         sim.k, sim.k0 = int(d["k"]), int(d.get("k0", 0))
         sim.h = {key: list(d["h"].get(key) or []) for key in sim.h}
+        if len(sim.h["est"]) != len(sim.h["k"]):                      # a run saved before there were estimators
+            sim.h["est"] = [[None] * len(sim.model.outputs) for _ in sim.h["k"]]
         for j, mv in enumerate(sim.cfg["mvs"]):
             if mv["role"] == "mv" and mv["auto"]:
                 mv["value"] = float(sim.u[j])
         sim.y_now = sim._measure()
+        if sim.est is not None:
+            if d.get("est") == sim.cfg["est"] and len(d.get("xa") or []) == len(sim.est.xa):
+                sim.est.xa = np.array(d["xa"], float)
+            else:
+                sim.est.start(sim.y_now, sim.u)
         sim.status = f"Restored: the run as it was at {str(d.get('saved', ''))[11:16]}."
     return True
 
@@ -470,7 +526,8 @@ def load(model_id, plant_id=None):
         if old is not None and old.model_d.get("id") == model_d.get("id"):   # same model, other plant: keep the tuning
             with old.lock:
                 sim.cfg["P"], sim.cfg["M"] = old.cfg["P"], old.cfg["M"]
-                for grp, keys in (("mvs", ("role", "auto", "lo", "hi", "dmax", "wmove")),
+                _restore_est(sim, old.cfg.get("est"))
+                for grp, keys in (("mvs", ("role", "auto", "lo", "hi", "dmax", "wmove", "load")),
                                   ("cvs", ("wsp", "tau", "lo", "hi", "gain", "noise"))):
                     for a, b in zip(sim.cfg[grp], old.cfg[grp]):
                         a.update({k: b[k] for k in keys})
@@ -510,6 +567,15 @@ def current():
         if _sim is None:
             raise ValueError("No model loaded.")
         return _sim
+
+
+def filter_now(sim, y, u):
+    """The Kalman filter at work in a controller, with its numbers now."""
+    if sim is None or sim.est is None:
+        raise ValueError("No Kalman filter in use.")
+    with sim.lock:
+        return {"name": sim.est_d.get("name"), "k": sim.k, "y": [_r(v) for v in y], "expected": [_r(v) for v in sim.est.output(u)],
+                **sim.est.describe()}
 
 
 def state(since=None):

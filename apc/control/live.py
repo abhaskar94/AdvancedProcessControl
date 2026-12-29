@@ -5,8 +5,11 @@ The same controller and tuning as Simulation testing. What changes:
     disturbance variable (DV) to the tag that measures it;
   * a CV may be smoothed before the controller sees it: a first-order filter with a time constant in seconds;
   * time is process time (the tags' source timestamps): one control interval each time the process moves on by the
-    model's sample time, whatever the process speed. If the process moved on by several intervals, the model is
+    model's sample time, whatever the process speed, at the reading nearest to it. Each new reading wakes the
+    controller, so it can move as often as the link reads (10 ms at the fastest). If the process moved on by several intervals, the model is
     advanced over all of them with the inputs held;
+  * the controller's state comes from the Kalman filter chosen in Simulation testing, corrected at every control
+    interval, or from the model alone. Without a filter the controller can't hold an unstable process;
   * three modes: Off (nothing runs), Advisory (moves computed and shown, nothing written), Closed loop (the moves
     written to the MV tags). Closed loop is reached only from Advisory. A refused write or a lost connection drops
     the controller back to Advisory, so it never writes blind.
@@ -28,17 +31,19 @@ import time
 
 import numpy as np
 
-from . import store
+from . import estimator, store
 from .lti import LinearModel
 from .mpc import LinearMPC
+from . import simulator
 from .simulator import Sim, _clamp, _r
 
 MODES = ("off", "advisory", "closed")
+LIVE_ONLY = False                                   # set by run_apc.py --live-only: no Modeling, no Simulation testing
 KEEP = {"mvs": ("tag", "role", "auto", "lo", "hi", "dmax", "wmove"), "cvs": ("tag", "smooth", "sp", "wsp", "tau", "lo", "hi")}
 # The tuning brought in from Simulation testing: horizons (P, M) plus these. Not the tags, smoothing, setpoints, roles
 # or automatic/manual, which belong to the process.
 TUNE = {"mvs": ("lo", "hi", "dmax", "wmove"), "cvs": ("wsp", "tau", "lo", "hi")}
-POLL_S = 0.25
+WAIT_S = 0.5                                        # without a new reading, look again after this long
 LABELS = {"P": "Prediction horizon", "M": "Control horizon", "lo": "Low", "hi": "High", "dmax": "Max move",
           "wmove": "Move weight", "wsp": "SP weight", "tau": "Response (s)"}
 GUIDE = ("tuning", "signals", "start")              # the steps the person confirms; the others are read from the state
@@ -67,6 +72,7 @@ class Live(Sim):
         self.lock = threading.RLock()
         self.running, self.speed, self.mode = False, 1, "off"
         self.thread, self.last = None, None
+        self.est, self.est_d, self.stable = None, None, self.model.stable()
         self.cfg = self._defaults()
         for mv in self.cfg["mvs"]:
             mv["tag"] = None
@@ -74,15 +80,18 @@ class Live(Sim):
             cv.update(tag=None, smooth=0.0)
         self.cfg["track"] = True                 # CV setpoints follow the measurements until the loop closes
         self.guide = dict.fromkeys(GUIDE, False)
+        self.source = None                       # the controller file the settings came from: name, saved, sha256
+        self.endpoint = ""                       # and the process it is for
         self.u = self.model.u_op.copy()
         self.y_now = self.model.y_op.copy()
         self.raw = [None] * len(self.model.outputs)
-        self.h = {"k": [], "t": [], "y": [], "raw": [], "u": [], "advice": [], "sp": [], "cv_lo": [], "cv_hi": [],
+        self.h = {"k": [], "t": [], "y": [], "est": [], "raw": [], "u": [], "advice": [], "sp": [], "cv_lo": [], "cv_hi": [],
                   "mv_lo": [], "mv_hi": []}
         self.k = self.k0 = 0
         self.t_proc = None             # process time of the latest reading
         self.pace = []                 # (process time, wall time) of recent readings, for the process speed
         self.proc_speed = None
+        self.react = []                # ms from the start of a control interval's work to its last write
         self.status = "Off."
         self.alert = None              # why the loop last opened by itself; kept until the mode is changed
         self.mapped_once = False
@@ -137,6 +146,7 @@ class Live(Sim):
 
     # ------------------------------------------------------------ the loop
     def _loop(self):
+        seq = -1
         while True:
             with self.lock:
                 if not self.running:
@@ -146,7 +156,7 @@ class Live(Sim):
             except Exception as e:                                   # never let the thread die silently
                 with self.lock:
                     self._drop(f"Controller error: {type(e).__name__}: {str(e)[:160]}")
-            time.sleep(POLL_S)
+            seq = self.link.wait_new(seq, WAIT_S)
 
     def _drop(self, why):
         """Back to Advisory (from Closed loop), with the reason."""
@@ -198,7 +208,8 @@ class Live(Sim):
                     self.filt[c] = float(raw[c])
             self.t_seen, self.t_proc = t, t
             now = time.time()
-            self.pace = [(a, b) for a, b in self.pace if now - b < 30] + [(t, now)]
+            if not self.pace or now - self.pace[-1][1] >= 0.2:
+                self.pace = [(a, b) for a, b in self.pace if now - b < 30] + [(t, now)]
             if len(self.pace) > 2 and self.pace[-1][1] - self.pace[0][1] > 3:
                 self.proc_speed = (self.pace[-1][0] - self.pace[0][0]) / (self.pace[-1][1] - self.pace[0][1])
             self.raw = [float(v) for v in raw]
@@ -209,29 +220,43 @@ class Live(Sim):
             if self.t_last is None:                                   # first reading: start steady here
                 n = 0
                 self.x = self.model.steady_state(u_meas)
+                if self.est is not None:
+                    self.est.start(self.y_now, u_meas)
                 for c, cv in enumerate(self.cfg["cvs"]):
                     if cv["sp"] is None:               # start at the measurement, kept within the limits
                         cv["sp"] = _r(_clamp(float(self.y_now[c]), cv["lo"], cv["hi"]))
                 self.t_last = t
             else:
-                n = int((t - self.t_last) / Ts + 1e-9)
+                gap = self.link.poll_s * (self.proc_speed or 1.0) / Ts        # intervals between readings
+                n = int((t - self.t_last) / Ts + min(0.5, 0.5 * gap) + 1e-9)   # the reading nearest to the interval
                 if n < 1:
                     self.u = u_meas if self.mode != "closed" else self.u
                     return
                 for _ in range(min(n, 2000)):                         # the model over the intervals gone by
-                    self.x = self.model.step(self.x, self.u_applied)
+                    if self.est is not None:
+                        self.est.predict(self.u_applied)
+                    else:
+                        self.x = self.model.step(self.x, self.u_applied)
                 self.t_last += n * Ts
+                if self.est is not None:
+                    self.est.correct(self.y_now, self.u_applied)
             self._tick(u_meas, n, tags)
 
     def _tick(self, u_meas, n, tags):
-        cfg, closed = self.cfg, self.mode == "closed"
+        cfg, closed, t0 = self.cfg, self.mode == "closed", time.perf_counter()
         solve_cfg = dict(cfg, mvs=[dict(mv, auto=mv["role"] == "mv" and mv["auto"]) for mv in cfg["mvs"]])
         try:
-            res = self.mpc.solve(self.x, u_meas, self.y_now, solve_cfg)
+            est = self.est
+            res = self.mpc.solve(self.x if est is None else est.x, u_meas, self.y_now if est is None else est.output(u_meas),
+                                 solve_cfg, est)
         except Exception as e:
             res = None
             self._drop(f"Controller error: {type(e).__name__}: {str(e)[:160]}")
         u_new = u_meas + (res["du"] if res is not None else 0)
+        for j, mv in enumerate(cfg["mvs"]):                           # the solver's rounding: 3.0000000001 is refused by a tag that ends at 3
+            for lim in (mv["lo"], mv["hi"]):
+                if lim is not None and abs(u_new[j] - lim) < 1e-6 * max(1.0, abs(lim)):
+                    u_new[j] = lim
         auto = [mv["role"] == "mv" and mv["auto"] for mv in cfg["mvs"]]
         self.advice = [float(v) for v in u_new]
         applied = u_meas.copy()
@@ -247,6 +272,7 @@ class Live(Sim):
                 self._drop(f"Write refused: {e}")
         elif res is not None:
             self.status = res["status"]
+        self.react = self.react[-199:] + [1000 * (time.perf_counter() - t0)]
         for j, mv in enumerate(cfg["mvs"]):
             mv["value"] = float(applied[j])
         self.u, self.u_applied = applied, applied.copy()
@@ -314,9 +340,9 @@ class Live(Sim):
                 if pv is None:
                     note = "No reading." if cv.get("tag") else "No tag."
                 elif cv["lo"] is not None and pv < cv["lo"]:
-                    note = "Below its low limit: the setpoint holds at the limit."
+                    note = "Below its low limit" + (": the setpoint holds at the limit." if self.cfg.get("track", True) else ".")
                 elif cv["hi"] is not None and pv > cv["hi"]:
-                    note = "Above its high limit: the setpoint holds at the limit."
+                    note = "Above its high limit" + (": the setpoint holds at the limit." if self.cfg.get("track", True) else ".")
                 rows.append({"g": "cvs", "i": c, "name": cv["name"], "kind": "CV", "tag": names.get(cv.get("tag"), cv.get("tag")),
                              "process": _r(pv) if pv is not None else None, "ctrl": cv["sp"], "note": note})
         return rows
@@ -328,8 +354,12 @@ class Live(Sim):
             g, mode = self.guide, self.mode
             gaps = self.missing(tags, closing=True)
             remote = next((t for t in tags if t["name"] == "SetpointWritesAccepted"), None)
+            if status != "connected":                    # which tags the server has is not known yet
+                gaps = [x for x in gaps if not x.endswith("tag not on the server")]
             items = [
-                {"id": "tuning", "done": g["tuning"], "label": "Tuning from Simulation testing",
+                {"id": "tuning", "done": g["tuning"], "label": "Tuning from the saved controller" if (self.source or {}).get("controller")
+                 else "Tuning from the controller file" if self.source else
+                 "Tuning checked" if LIVE_ONLY else "Tuning from Simulation testing",
                  "why": "" if g["tuning"] else "Not reviewed."},
                 {"id": "connect", "done": status == "connected", "label": "Process connected",
                  "why": "" if status == "connected" else "Not connected."},
@@ -416,6 +446,13 @@ class Live(Sim):
         if mode == "closed" or was == "closed":
             self._flag(mode == "closed")
 
+    def use_estimator(self, eid):
+        with self.lock:
+            if self.mode == "closed":
+                raise ValueError("Switch to Advisory or Off to change the estimator.")
+            super().use_estimator(eid)
+            self._restart()                                   # starts again at the next reading
+
     def update(self, patch):
         patch = dict(patch)
         tags, _, _ = self.tags()
@@ -487,7 +524,8 @@ class Live(Sim):
         with self.lock:
             s.update(t=self.t_proc, raw=[_r(v) if v is not None else None for v in self.raw],
                      advice=self.advice, mode=self.mode, alert=self.alert,
-                     proc_speed=None if self.proc_speed is None else round(self.proc_speed, 2), poll_s=self.link.poll_s)
+                     proc_speed=None if self.proc_speed is None else round(self.proc_speed, 2), poll_s=self.link.poll_s,
+                     react_ms=None if not self.react else round(sorted(self.react)[len(self.react) // 2], 2))
             s["model"]["inputs"] = self.model.inputs
             s["model"]["outputs"] = self.model.outputs
         return s
@@ -502,7 +540,8 @@ def _cfg_path(mid):
 def save_cfg(live):
     with live.lock:
         c = live.cfg
-        d = {"P": c["P"], "M": c["M"], "track": bool(c.get("track", True)), **{g: [{"name": r["name"], **{k: r.get(k) for k in KEEP[g]}} for r in c[g]] for g in KEEP}}
+        d = {"P": c["P"], "M": c["M"], "est": c.get("est"), "track": bool(c.get("track", True)), "source": live.source, "endpoint": live.endpoint,
+             **{g: [{"name": r["name"], **{k: r.get(k) for k in KEEP[g]}} for r in c[g]] for g in KEEP}}
     path = _cfg_path(live.model_d["id"])
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
@@ -520,8 +559,11 @@ def restore_cfg(live):
     c = live.cfg
     if isinstance(d.get("P"), int) and isinstance(d.get("M"), int) and 1 <= d["M"] <= d["P"] <= 1000:
         c["P"], c["M"] = d["P"], d["M"]
+    simulator._restore_est(live, d.get("est"))
     if isinstance(d.get("track"), bool):
         c["track"] = d["track"]
+    live.source = d["source"] if isinstance(d.get("source"), dict) else None
+    live.endpoint = d["endpoint"] if isinstance(d.get("endpoint"), str) else ""
     for g in KEEP:
         saved = {r.get("name"): r for r in d.get(g) or [] if isinstance(r, dict)}
         for row in c[g]:
@@ -547,7 +589,9 @@ def load(link, model_id):
         from_sim = False
         if old is not None and old.model_d.get("id") == model_d.get("id"):
             new.cfg = old.cfg
+            simulator._restore_est(new, new.cfg.get("est"))
             new.guide = old.guide
+            new.source, new.endpoint = old.source, old.endpoint
         elif not restore_cfg(new):                     # first time on the process: start from the tested tuning
             patch, info = sim_tuning(new)
             if patch is not None and info["same_model"]:
@@ -575,6 +619,15 @@ def last_model():
         return None
 
 
+def forget():
+    """Let go of the open controller (it must be Off), so the next load reads its settings from disk."""
+    global _live
+    with _llock:
+        if _live is not None and _live.mode != "off":
+            raise ValueError("Switch the controller off first.")
+        _live = None
+
+
 def current():
     with _llock:
         if _live is None:
@@ -599,6 +652,7 @@ def state(since=None):
     with live.lock:
         track = bool(live.cfg.get("track", True))
     return {"loaded": True, **live.snapshot(since), "sim_tuning": info, "track": track, "tracking": live.tracking(),
+            "source": live.source, "endpoint": live.endpoint,
             "start": live.start_view(tags, values), "checklist": live.checklist(tags, values, status)}
 
 
@@ -628,6 +682,9 @@ def sim_tuning(live):
             if sorted(r["name"] for r in sc[g]) != sorted(r["name"] for r in lc[g]):
                 return None, {"ok": False, "why": "Simulation testing: a model with other variables."}
         patch, same = {"P": sc["P"], "M": sc["M"]}, sc["P"] == lc["P"] and sc["M"] == lc["M"]
+        if sid == live.model_d.get("id") and (sc.get("est") is None or any(e["id"] == sc["est"] for e in estimator.listing(live.model_d))):
+            patch["est"] = sc.get("est")                       # a filter belongs to its model: not copied from another one
+            same = same and patch["est"] == lc.get("est")
         for g, keys in TUNE.items():
             src = {r["name"]: r for r in sc[g]}
             patch[g] = {}
@@ -647,7 +704,7 @@ def _sim_source(mid):
         sim = simulator._sim
     if sim is not None and sim.model_d.get("id") == mid:
         with sim.lock:
-            return ({"P": sim.cfg["P"], "M": sim.cfg["M"], **{g: [dict(r) for r in sim.cfg[g]] for g in TUNE}},
+            return ({"P": sim.cfg["P"], "M": sim.cfg["M"], "est": sim.cfg.get("est"), **{g: [dict(r) for r in sim.cfg[g]] for g in TUNE}},
                     sim.model_d.get("name"), mid, None)
     d = simulator.saved_tuning(mid)
     if d and all(isinstance(d.get(g), list) for g in TUNE):
@@ -655,10 +712,10 @@ def _sim_source(mid):
             name = store.load(mid).get("name")
         except Exception:
             name = mid
-        return {"P": d.get("P"), "M": d.get("M"), **{g: d[g] for g in TUNE}}, name, mid, d.get("saved")
+        return {"P": d.get("P"), "M": d.get("M"), "est": d.get("est"), **{g: d[g] for g in TUNE}}, name, mid, d.get("saved")
     if sim is not None:
         with sim.lock:
-            return ({"P": sim.cfg["P"], "M": sim.cfg["M"], **{g: [dict(r) for r in sim.cfg[g]] for g in TUNE}},
+            return ({"P": sim.cfg["P"], "M": sim.cfg["M"], "est": sim.cfg.get("est"), **{g: [dict(r) for r in sim.cfg[g]] for g in TUNE}},
                     sim.model_d.get("name"), sim.model_d.get("id"), None)
     return None, None, None, None
 
@@ -672,6 +729,9 @@ def _changes(live, patch):
         for k in ("P", "M"):
             if patch.get(k) is not None and patch[k] != c[k]:
                 out.append({"var": "Controller", "kind": "", "field": LABELS[k], "now": c[k], "new": patch[k]})
+        if "est" in patch and patch["est"] != c.get("est"):
+            names = {e["id"]: e["name"] for e in estimator.listing(live.model_d)}
+            out.append({"var": "Controller", "kind": "", "field": "Estimator", "now": names.get(c.get("est")), "new": names.get(patch["est"])})
         for g, keys in TUNE.items():
             for i, ch in (patch.get(g) or {}).items():
                 row = c[g][int(i)]
@@ -729,6 +789,7 @@ def transfer(link, model_id, overwrite=True):
     with live.lock:
         live.guide["tuning"] = True
         live.guide["start"] = False if n else live.guide["start"]
+        live.source = live.source if not overwrite or (live.source or {}).get("controller") else None    # a saved controller shows as changed
     save_cfg(live)
     return {"ok": True, "changed": n}
 
@@ -745,4 +806,6 @@ def from_sim():
     with live.lock:
         live.guide["tuning"] = True
         live.guide["start"] = False
+        live.source = live.source if (live.source or {}).get("controller") else None
+    save_cfg(live)
     return {"ok": True, "from": info["from"]}

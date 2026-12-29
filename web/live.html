@@ -22,14 +22,17 @@
 </header>
 
 <nav class="mw-toolbar sim-toolbar" aria-label="Controller mode">
-  <span>Controller</span>
+  <div class="live-ctl"><b id="ctl-name" class="live-ctl-name">Not saved</b>
+    <button class="btn small" id="ctl-open" type="button">Open controller</button>
+    <button class="btn small" id="ctl-save" type="button">Save controller</button>
+    <button class="btn small primary" id="ctl-start" type="button" hidden>Start controller</button></div>
   <div class="seg live-modes" id="modes" role="radiogroup" aria-label="Controller mode">
     <button data-mode="off" role="radio" aria-checked="true">Off</button><button data-mode="advisory" role="radio" aria-checked="false">Advisory</button><button data-mode="closed" role="radio" aria-checked="false">Closed loop</button>
   </div>
   <span class="live-mode-note" id="mode-note"></span>
   <span class="sim-clock" id="clock">Process time —</span>
   <span class="spacer"></span>
-  <span>View</span><div class="seg" id="windows"></div>
+  <div class="live-view"><span>View</span><div class="seg" id="windows"></div></div>
 </nav>
 
 <main class="sim-layout">
@@ -49,6 +52,8 @@
             <button class="btn small" id="all-tags" type="button">All tags</button></div>
           <p class="pr-status" role="status" aria-live="polite"><span class="dot" id="c-dot"></span><span id="c-text">Not connected.</span></p>
         </form>
+        <div class="mw-param-row live-rate"><label for="rate">Read every</label><select id="rate"></select></div>
+        <p class="mw-muted mw-note" id="rate-note"></p>
       </section>
       <section class="mw-step" id="sec-model" aria-labelledby="m-h">
         <h3 id="m-h">Model</h3>
@@ -77,14 +82,25 @@
         <h3 id="k-h">Controller</h3>
         <div class="mw-param-row"><label for="P">Prediction horizon</label><span class="sim-hz"><input id="P" type="number" min="1" max="1000" step="1"><small id="P-time"></small></span></div>
         <div class="mw-param-row"><label for="M">Control horizon</label><span class="sim-hz"><input id="M" type="number" min="1" max="60" step="1"><small id="M-time"></small></span></div>
-        <div class="live-from-sim"><button class="btn small" id="from-sim" type="button" disabled>Review Simulation testing tuning</button>
+        <div class="live-from-sim full-only"><button class="btn small" id="from-sim" type="button" disabled>Review Simulation testing tuning</button>
           <small class="mw-muted" id="from-sim-note" role="status" aria-live="polite"></small></div>
+        <div class="mw-param-row sim-est"><label for="est">Model state from</label><select id="est"></select></div>
+        <p class="mw-muted mw-note sim-est-note" id="est-note"></p>
+        <div class="sim-filter" id="filter-box" hidden></div>
         <dl class="mw-facts" id="ctrl-facts"></dl>
+      </section>
+      <section class="mw-step" id="sec-file" aria-labelledby="f-h">
+        <h3 id="f-h">Controller file, for another computer</h3>
+        <dl class="mw-facts" id="file-facts" hidden></dl>
+        <div class="sim-btn-row"><a class="btn small" id="file-save" aria-disabled="true" download>Save file</a>
+          <button class="btn small" id="file-load" type="button">Load file</button>
+          <input type="file" id="file-in" accept=".json,application/json" hidden></div>
+        <p class="mw-muted mw-note">One file: model, tags, smoothing, tuning, setpoints and endpoint. A loaded controller is Off.</p>
       </section>
       <section class="mw-step" aria-labelledby="r-h">
         <h3 id="r-h">Recording</h3>
         <dl class="mw-facts" id="rec"></dl>
-        <div class="sim-btn-row"><button class="btn small" id="to-mod" type="button">Use in Modeling</button>
+        <div class="sim-btn-row"><button class="btn small full-only" id="to-mod" type="button">Use in Modeling</button>
           <a class="btn small" id="dl" href="/api/process/recording.csv" download>Download CSV</a>
           <button class="btn small" id="clr" type="button">Clear</button></div>
         <p class="mw-muted mw-note" id="rec-note" role="status" aria-live="polite">Every numeric tag, stamped with process time.</p>
@@ -99,7 +115,7 @@
         <div class="mw-charts sim-charts" id="mv-charts"><div class="mw-chart-empty">No model loaded.</div></div>
       </section>
       <section class="mw-data-column" aria-labelledby="cv-title">
-        <div class="mw-column-head"><div><h2 id="cv-title">Controlled variables</h2><small>Solid: measured (smoothed). Faint: raw. Dashed: predicted. Green: setpoint. Red: limits.</small></div></div>
+        <div class="mw-column-head"><div><h2 id="cv-title">Controlled variables</h2><small>Solid: measured (smoothed). Faint: raw. Violet: estimated. Dashed: predicted. Green: setpoint. Red: limits.</small></div></div>
         <div class="mw-charts sim-charts" id="cv-charts"><div class="mw-chart-empty">No model loaded.</div></div>
       </section>
     </div>

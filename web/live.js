@@ -1,13 +1,13 @@
 import { LOGO } from "/web/logo.js";
-import { badFits, cssVar, fitLines, siteNav, wireTheme } from "/web/theme.js";
+import { badFits, biasFact, cssVar, fitLines, renderEstimator, wireFilterWindow, liveOnly, siteNav, wireTheme } from "/web/theme.js";
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
 const brk = s => esc(s).replace(/_/g, "_<wbr>");
-const WINDOWS = [[600, "10 min"], [1800, "30 min"], [3600, "1 h"], [14400, "4 h"]];
+const WINDOWS = [[10, "10 s"], [60, "1 min"], [600, "10 min"], [1800, "30 min"], [3600, "1 h"], [14400, "4 h"]];
 const EP_KEY = "apc-endpoint", DEFAULT_EP = "opc.tcp://localhost:4840/flowreactor/";
 
-let models = [], snap = null, hist = null, proc = null, modelId = null, viewW = 1800, timer = null, toastTimer, epTouched = false;
+let models = [], snap = null, hist = null, proc = null, modelId = null, viewW = 1800, viewSet = false, timer = null, toastTimer, epTouched = false;
 
 async function api(url, options) {
   const r = await fetch(url, options); const body = await r.json();
@@ -18,13 +18,14 @@ const post = (url, body) => api(url, { method: "POST", headers: { "Content-Type"
 function toast(msg) { const t = $("#mw-toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("on"), 4500); }
 const num = v => v === null || v === undefined || v === "" ? "" : String(+(+v).toPrecision(5));
 function fmt(v) { if (v === null || v === undefined || !Number.isFinite(+v)) return "—"; const a = Math.abs(v); return a >= 1000 ? (+v).toFixed(0) : a >= 100 ? (+v).toFixed(1) : a >= 10 ? (+v).toFixed(2) : a >= 1 ? (+v).toFixed(3) : (+v).toPrecision(3); }
-function dur(s) { return s >= 7200 ? `${(s / 3600).toFixed(1)} h` : s >= 120 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`; }
+function dur(s) { return s >= 7200 ? `${(s / 3600).toFixed(1)} h` : s >= 120 ? `${Math.round(s / 60)} min` : s >= 10 || Number.isInteger(s) ? `${Math.round(s)} s` : `${+s.toFixed(2)} s`; }
 const p2 = n => String(n).padStart(2, "0");
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const clockOf = ts => { const d = new Date(ts * 1000); return `${d.getDate()} ${MON[d.getMonth()]} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`; };
 const fmtV = v => v === null || v === undefined ? "—" : typeof v === "boolean" ? (v ? "True" : "False")
   : typeof v === "number" ? (Math.abs(v) >= 1e5 || (v !== 0 && Math.abs(v) < 1e-3) ? v.toExponential(3) : +v.toFixed(Math.abs(v) >= 100 ? 2 : 4) + "") : String(v);
 const span = s => s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`;
+const RATES = [1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01], rateText = v => v >= 0.1 ? `${v} s` : `${Math.round(v * 1000)} ms`;
 const connected = () => proc?.status === "connected";
 const tagOf = id => proc?.tags.find(t => t.id === id);
 
@@ -53,19 +54,23 @@ async function poll(full = false) {
   try {
     const since = !full && hist ? hist.k.at(-1) ?? -1 : null;
     const s = await api(`/api/live/state${since !== null ? `?since=${since}` : ""}`);
+    ctlList = s.controllers || [];
     if (!s.loaded) { snap = null; render(); timer = setTimeout(poll, 1000); return; }
     const restarted = !hist || s.k < (hist.lastK ?? 0) || s.model.id !== hist.model;
     if (restarted && !full && since !== null) return poll(true);
-    if (restarted) hist = { model: s.model.id, k: [], t: [], y: [], raw: [], u: [], advice: [], sp: [], cv_lo: [], cv_hi: [], mv_lo: [], mv_hi: [] };
+    if (restarted) hist = { model: s.model.id, k: [], t: [], y: [], est: [], raw: [], u: [], advice: [], sp: [], cv_lo: [], cv_hi: [], mv_lo: [], mv_hi: [] };
     for (const key of Object.keys(s.rows)) if (hist[key]) hist[key].push(...s.rows[key]);
     const keep = 20000; if (hist.k.length > keep) for (const key of Object.keys(hist)) if (Array.isArray(hist[key])) hist[key].splice(0, hist.k.length - keep);
     hist.lastK = s.k;
     const first = !snap || restarted;
     snap = s; modelId = s.model.id;
-    if (first) { $("#model-select").value = modelId; buildTables(); }
+    if (first) {
+      $("#model-select").value = modelId; buildTables();
+      if (!viewSet) { viewW = (WINDOWS.find(([v]) => v >= 60 * s.Ts) || WINDOWS.at(-1))[0]; showWindows(); }   // about 60 moves in view
+    }
     render();
   } catch (e) { $("#live-state").textContent = e.message; $("#live-state").className = "mw-state error"; }
-  timer = setTimeout(poll, 1000);
+  timer = setTimeout(poll, snap && snap.mode !== "off" && proc?.poll_s < 1 ? 250 : 1000);
 }
 async function pollProc() {
   try { proc = await api("/api/process/state"); } catch (e) { proc = null; }
@@ -77,12 +82,14 @@ async function pollProc() {
 const MODE_NOTE = { off: "Nothing runs.", advisory: "Moves shown, nothing written.", closed: "Moves written to the process." };
 function render() {
   const s = snap, on = !!s;
+  renderController();
   $("#show-steps").disabled = !on;
   $("#download").setAttribute("aria-disabled", String(!on));
   if (on) $("#download").href = `/api/models/${s.model.id}`; else $("#download").removeAttribute("href");
   if (!on) {
     $("#live-state").textContent = models.length ? "No model loaded" : "No saved models"; $("#live-state").className = "mw-state";
-    $("#model-facts").innerHTML = models.length ? "" : `<div><dt>Models</dt><dd>None saved. <a href="/modeling">Modeling ›</a></dd></div>`;
+    $("#model-facts").innerHTML = models.length ? "" : `<div><dt>Models</dt><dd>None saved. ${liveOnly() ? "Load a controller file below." : '<a href="/modeling">Modeling ›</a>'}</dd></div>`;
+    $("#file-save").setAttribute("aria-disabled", "true"); $("#file-save").removeAttribute("href"); $("#file-facts").hidden = true;
     $("#mv-charts").innerHTML = $("#cv-charts").innerHTML = `<div class="mw-chart-empty">No model loaded.</div>`;
     $("#mv-table").innerHTML = $("#cv-table").innerHTML = ""; $("#signals").innerHTML = `<p class="mw-muted">No model loaded.</p>`;
     $("#mv-charts").dataset.key = $("#cv-charts").dataset.key = "";
@@ -121,12 +128,14 @@ function renderFacts() {
     .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
   $("#fit-note").hidden = !badFits(m).length;
   renderFromSim();
+  renderFile();
   $("#P-time").textContent = `steps · ${dur(c.P * s.Ts)}`; $("#M-time").textContent = `moves · ${dur(c.M * s.Ts)}`;
   const sv = s.solve;
+  renderEstimator(s, s.mode === "closed");
   const sp = s.proc_speed, slow = sp && s.mode !== "off" && sp * (s.poll_s || 1) > s.Ts * 1.05;
-  $("#ctrl-facts").innerHTML = [["Move every", slow ? `${dur(sp * (s.poll_s || 1))} of process time (one move per reading; process at ${fmt(sp)}× real time)` : `${s.Ts} s of process time`], ["Settling", `${dur(c.settle_steps * s.Ts)} (95%, slowest pair)`],
-    ["Solver", s.mode === "off" ? "—" : sv && sv.solver ? `${{ qpoases: "qpOASES", osqp: "OSQP", scipy: "SciPy SLSQP" }[sv.solver] || sv.solver} · ${sv.ms} ms` : "—"],
-    ["Bias", s.mode !== "off" && sv ? sv.bias.map((v, i) => `${esc(c.cvs[i].name)} ${fmt(v)}`).join("<br>") : "—"]]
+  $("#ctrl-facts").innerHTML = [["Move every", slow ? `${dur(sp * (s.poll_s || 1))} of process time (one move per reading; process at ${fmt(sp)}× real time)` : `${s.Ts} s of process time`], ["Settling", s.model.stable ? `${dur(c.settle_steps * s.Ts)} (95%, slowest pair)` : "Does not settle by itself"],
+    ["Solver", s.mode === "off" ? "—" : sv && sv.solver ? `${{ qpoases: "qpOASES", daqp: "DAQP", scipy: "SciPy SLSQP" }[sv.solver] || sv.solver} · ${sv.ms} ms` : "—"],
+    s.mode === "off" ? [s.est ? "Disturbance" : "Bias", "—"] : biasFact(s, fmt)]
     .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
 }
 
@@ -248,12 +257,13 @@ function draw(canvas, kind, i) {
   const Ts = snap.Ts, kNow = hist.k.at(-1), now = kNow * Ts, pr = snap.mode === "off" ? null : snap.pred, P = snap.config.P;
   const fut = Math.min(P * Ts, viewW * 0.6), x0 = now - viewW, x1 = now + fut;
   const X = t => L + (t - x0) / (x1 - x0) * pw;
-  const ht = hist.k.map(k => k * Ts);
+  let j0 = hist.k.length - 1; while (j0 > 0 && hist.k[j0] * Ts >= x0) j0--;         // only the rows in view
+  const seen = key => hist[key].slice(j0), ht = seen("k").map(k => k * Ts);
   const row = kind === "cv" ? snap.config.cvs[i] : snap.config.mvs[i];
-  const meas = kind === "cv" ? hist.y.map(r => r[i]) : hist.u.map(r => r[i]);
-  const raw = kind === "cv" && (row.smooth || 0) > 0 ? hist.raw.map(r => r[i]) : null;
-  const lo = (kind === "cv" ? hist.cv_lo : hist.mv_lo).map(r => r[i]), hi = (kind === "cv" ? hist.cv_hi : hist.mv_hi).map(r => r[i]);
-  const sp = kind === "cv" ? hist.sp.map(r => r[i]) : null;
+  const meas = seen(kind === "cv" ? "y" : "u").map(r => r[i]);
+  const raw = kind === "cv" && (row.smooth || 0) > 0 ? seen("raw").map(r => r[i]) : null;
+  const lo = seen(kind === "cv" ? "cv_lo" : "mv_lo").map(r => r[i]), hi = seen(kind === "cv" ? "cv_hi" : "mv_hi").map(r => r[i]);
+  const sp = kind === "cv" ? seen("sp").map(r => r[i]) : null;
   const pt = pr ? pr.k.map(k => k * Ts) : [];
   const fy = pr ? (kind === "cv" ? pr.y[i] : pr.plan[i]) : null, fr = pr && kind === "cv" && row.sp !== null && row.wsp > 0 ? pr.ref[i] : null;
   const nowV = meas.at(-1);
@@ -271,7 +281,7 @@ function draw(canvas, kind, i) {
   c.fillStyle = cssVar("--panel-2"); c.fillRect(X(now), T, W - R - X(now), ph);
   for (let j = 0; j < 3; j++) { const y = T + ph * j / 2, v = ymax - (ymax - ymin) * j / 2; c.strokeStyle = GRID; c.lineWidth = 1; c.beginPath(); c.moveTo(L, y); c.lineTo(W - R, y); c.stroke(); c.fillStyle = AXIS; c.textAlign = "right"; c.fillText(fmt(v), L - 5, y); }
   c.textAlign = "center"; c.fillStyle = AXIS;
-  c.fillText(`−${dur(viewW)}`, L + 18, T + ph + B / 2); c.fillText("now", X(now), T + ph + B / 2); c.textAlign = "right"; c.fillText(`+${dur(fut)}`, W - R, T + ph + B / 2);
+  c.fillText(`−${dur(viewW)}`, L + 18, T + ph + B / 2); c.fillText("now", X(now), T + ph + B / 2); c.textAlign = "right"; if (W - R - X(now) > 55) c.fillText(`+${dur(fut)}`, W - R, T + ph + B / 2);
   c.strokeStyle = AXIS; c.setLineDash([2, 3]); c.beginPath(); c.moveTo(X(now), T); c.lineTo(X(now), T + ph); c.stroke(); c.setLineDash([]);
   const line = (ts, ys, color, { dash = [], width = 1.5, step = false, alpha = 1 } = {}) => {
     if (!ys) return; c.strokeStyle = color; c.lineWidth = width; c.globalAlpha = alpha; c.setLineDash(dash); c.beginPath(); let on = false, py = null;
@@ -290,6 +300,7 @@ function draw(canvas, kind, i) {
   if (sp) line([...ht, now], [...sp, row.wsp > 0 ? row.sp : null], OK, { width: 1.2, step: true });
   if (fr) line([now, ...pt], [nowV, ...fr], OK, { width: 1.2, dash: [2, 2] });
   if (raw) line(ht, raw, cssVar("--meas"), { width: 1, alpha: 0.35 });
+  if (kind === "cv" && snap.est) line(ht, seen("est").map(r => r[i]), cssVar("--est"), { width: 1.4 });
   line(ht, meas, cssVar("--meas"), { step: kind === "mv", width: 1.6 });
   if (fy) line([now, ...pt], [nowV, ...fy], cssVar("--pred"), { dash: [6, 3], width: 1.8, step: kind === "mv" });
   c.restore();
@@ -325,6 +336,7 @@ function renderProc() {
   if (!s) { $("#c-dot").className = "dot bad"; $("#c-text").textContent = "The APC tool's server isn't answering."; return; }
   $("#c-dot").className = "dot " + (DOT[s.status] || ""); $("#c-text").textContent = s.message;
   if (s.endpoint && !epTouched && document.activeElement !== $("#ep")) $("#ep").value = s.endpoint;
+  renderRate();
   $("#stop").disabled = s.status === "disconnected"; $("#all-tags").disabled = !s.tags.length;
   $("#go").classList.toggle("primary", s.status === "disconnected" || s.status === "error");
   const r = s.recording;
@@ -333,6 +345,19 @@ function renderProc() {
   $("#to-mod").disabled = $("#clr").disabled = !r.rows;
   $("#dl").setAttribute("aria-disabled", String(!r.rows));
   if ($("#mw-dialog").open && $("#mw-dialog").dataset.view === "tags") fillTags();
+}
+function renderRate() {
+  const s = proc, sel = $("#rate"), note = $("#rate-note"), t = s.status === "connected" ? s.timing : null;
+  if (document.activeElement !== sel) sel.value = String(s.poll_s);
+  const behind = t && t.median > 1200 * s.poll_s, sp = snap?.proc_speed || 1;
+  const slow = snap && s.status === "connected" && s.poll_s * sp > snap.Ts * 1.05;
+  note.classList.toggle("warn", !!(behind || slow));
+  note.textContent = behind ? `Can't keep up: a reading every ${t.median.toFixed(1)} ms.`
+    : slow ? `Slower than the model's move of ${rateText(snap.Ts)}.`
+    : t ? `Measured: ${t.median.toFixed(1)} ms, 99% within ${t.p99.toFixed(1)} ms.` : "";
+}
+function showWindows() {
+  $("#windows").replaceChildren(...WINDOWS.map(([v, t]) => { const b = document.createElement("button"); b.textContent = t; b.classList.toggle("on", v === viewW); b.onclick = () => { viewW = v; viewSet = true; showWindows(); if (snap) renderCharts(); }; return b; }));
 }
 let tagKey = "";
 function showTags() {
@@ -370,9 +395,10 @@ async function setMode(mode) {
     const mvs = snap.config.mvs.filter(m => m.role === "mv" && m.auto).map(m => `${m.name} → ${tagOf(m.tag)?.name || m.tag}`);
     const bad = badFits(models.find(x => x.id === snap.model.id) || {});
     const warn = bad.length ? `\n\nValidation fit below 0 (predictions worse than the data's mean):\n${bad.join("\n")}` : "";
+    const loose = !snap.model.stable && !snap.est ? "\n\nUnstable model without a Kalman filter: the controller can't hold it." : "";
     const sps = snap.config.cvs.filter(c => c.sp !== null && c.wsp > 0).map(c => `${c.name}: ${fmt(c.sp)}`);
     const start = sps.length ? `\n\nSetpoints held at:\n${sps.join("\n")}` : "";
-    if (!confirm(`Switch APC on (Closed loop)? Every ${snap.Ts} s the controller writes:\n${mvs.join("\n")}${start}${warn}`)) return;
+    if (!confirm(`Switch APC on (Closed loop)? Every ${snap.Ts} s the controller writes:\n${mvs.join("\n")}${start}${warn}${loose}`)) return;
   }
   try { await post("/api/live/mode", { mode }); sigKey = ""; await poll(); } catch (e) { toast(e.message); }
 }
@@ -384,6 +410,94 @@ function renderFromSim() {
   n.textContent = !i.ok ? i.why : i.matches ? "Same as Simulation testing." : closed ? "Differs from Simulation testing. Locked in Closed loop."
     : i.same_model ? "Differs from Simulation testing." : `Differs from Simulation testing (model ${i.from}).`;
   b.title = "Horizons, weights, limits, max moves and response times. Not tags, smoothing or setpoints.";
+}
+// ---------------------------------------------------------------- the controller file: save, load
+// ---------------------------------------------------------------- saved controllers: open, save, start
+let ctlList = [];
+function renderController() {
+  const s = snap, c = s?.controller, off = !s || s.mode === "off", tick = id => s?.checklist?.find(x => x.id === id)?.done;
+  $("#ctl-name").textContent = !s ? "No controller open" : c ? c.name : "Controller not saved";
+  $("#ctl-name").title = $("#ctl-name").textContent;
+  $("#ctl-name").dataset.changed = c?.changed ? "1" : "";
+  $("#ctl-open").disabled = !off; $("#ctl-open").title = off ? "" : "Switch the controller off first";
+  $("#ctl-save").disabled = !s || (c && !c.changed);
+  $("#ctl-save").textContent = c && !c.changed ? "Saved" : c ? "Save changes" : "Save controller";
+  $("#ctl-start").hidden = !(c && off);
+  const why = !c ? "" : c.changed ? "Save the changes first" : !tick("connect") ? "Not connected to the process" : !tick("tuning") || !tick("signals") ? "Finish the checklist first" : "";
+  $("#ctl-start").disabled = !!why || busyStart; $("#ctl-start").title = why;
+}
+function openList() {
+  dlg("Open controller", ctlList.length ? `<div class="live-ctls">${ctlList.map(c => `<div class="live-ctl-row"><div><b>${esc(c.name)}</b>
+      <small>${brk(c.endpoint || "No process address")}</small><small>${esc(c.model)}${c.filter ? ` · ${esc(c.filter)}` : " · no Kalman filter"} · saved ${esc(c.saved.replace("T", " ").slice(0, 16))}</small></div>
+      <button class="btn small" data-cdel="${c.id}" type="button" aria-label="Delete ${esc(c.name)}">Delete</button><button class="btn primary" data-copen="${c.id}" type="button">Open</button></div>`).join("")}</div>
+      <p class="mw-muted">Opens Off and connects to its process. Nothing is written until it is started.</p>` : `<p>No saved controllers. Save controller, at the top of this page, keeps the open one.</p>`);
+  $$("[data-copen]").forEach(b => b.onclick = () => openController(b.dataset.copen));
+  $$("[data-cdel]").forEach(b => b.onclick = async () => {
+    const c = ctlList.find(x => x.id === b.dataset.cdel);
+    if (!confirm(`Delete the saved controller "${c.name}"? The file is removed and cannot be recovered. Its model and Kalman filter stay saved.`)) return;
+    try { await post("/api/live/controllers/delete", { id: c.id }); await poll(true); openList(); } catch (e) { toast(e.message); }
+  });
+}
+async function openController(id, replace = false) {
+  const now = snap?.controller;
+  if (!replace && now?.changed && !confirm(`"${now.name}" has changes that are not saved. Open without saving them?`)) return;
+  try {
+    const r = await post("/api/live/controllers/open", { id, replace: replace || !!now?.changed });
+    if (r.ask) { if (confirm(`${r.ask} Continue?`)) await openController(id, true); return; }
+    $("#mw-dialog").close(); $("#ep").value = r.endpoint; epTouched = true;
+    modelId = r.model; hist = null; sigKey = ""; history.replaceState(null, "", `/live?model=${encodeURIComponent(r.model)}`);
+    await loadModels(); await poll(true); syncInputs(true); await pollProc();
+    toast(`Opened, Off: ${r.name}`);
+  } catch (e) { toast(e.message); }
+}
+function saveController() {
+  const c = snap.controller;
+  dlg("Save controller", `<form id="ctl-form" class="mw-save-form"><label for="ctl-new">Name</label><input id="ctl-new" maxlength="120" value="${esc(c ? c.name : snap.model.name || "")}">
+    <p class="mw-muted">Keeps the model, Kalman filter, tuning, tags, setpoints, reading rate and process address together.</p><p class="mw-save-msg" id="ctl-msg" role="status"></p>
+    <div class="mw-dialog-actions"><button type="button" class="btn" id="ctl-cancel">Cancel</button>${c ? `<button type="button" class="btn" id="ctl-as">Save as new</button>` : ""}<button type="submit" class="btn primary">${c ? "Save changes" : "Save"}</button></div></form>`);
+  $("#ctl-new").select(); $("#ctl-cancel").onclick = () => $("#mw-dialog").close();
+  const go = async id => { try { const r = await post("/api/live/controllers/save", { name: $("#ctl-new").value, id }); $("#mw-dialog").close(); await poll(); toast(`Saved: ${r.name}`); } catch (e) { $("#ctl-msg").textContent = e.message; } };
+  $("#ctl-form").onsubmit = e => { e.preventDefault(); go(c?.id); };
+  if (c) $("#ctl-as").onclick = () => go(null);
+}
+let busyStart = false;
+async function startController() {
+  const track = snap.track, rows = snap.start.map(r => `<tr><td class="var"><span class="mw-chart-tag">${r.kind}</span> ${brk(r.name)}</td><td>${fmt(r.process)}</td><td>${r.kind === "CV" ? fmt(r.ctrl) : "—"}</td><td class="note">${esc(r.note)}</td></tr>`).join("");
+  dlg("Start controller?", `<p><b>${esc(snap.controller.name)}</b> goes to Closed loop and writes the MVs every ${snap.Ts} s.</p>
+    <div class="live-review"><table><thead><tr><th>Variable</th><th>On the process</th><th>Setpoint</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="mw-muted">${track ? "Setpoints start at the measurements." : "Setpoints: as saved."}</p>
+    <div class="mw-dialog-actions"><button class="btn" id="st-no" type="button">Cancel</button><button class="btn primary" id="st-yes" type="button">Start: Closed loop</button></div>`);
+  $("#st-no").onclick = () => $("#mw-dialog").close();
+  $("#st-yes").onclick = async () => {
+    $("#mw-dialog").close(); busyStart = true; renderController();
+    try {
+      await post("/api/live/confirm", { step: "start", ok: true });
+      await post("/api/live/mode", { mode: "advisory" });
+      const k0 = Date.now(); let s;                              // one solved move in Advisory before the first write
+      do { await new Promise(r => setTimeout(r, 60)); s = await api("/api/live/state?since=999999999"); } while (!(s.solve?.ok && s.checklist.find(x => x.id === "advisory").done && s.status === "Solved") && Date.now() - k0 < 20000);
+      if (s.status !== "Solved") throw new Error(`Stays in Advisory: ${s.status}`);
+      await post("/api/live/mode", { mode: "closed" });
+    } catch (e) { toast(e.message); }
+    busyStart = false; sigKey = ""; await poll();
+  };
+}
+function renderFile() {
+  const a = $("#file-save"), f = $("#file-facts"), src = snap.source;
+  a.setAttribute("aria-disabled", "false"); a.href = "/api/live/file";
+  f.hidden = !src;
+  if (src) f.innerHTML = [["Loaded from", brk(src.name)], ["Saved", esc((src.saved || "—").replace("T", " ").slice(0, 16))], ["Process", brk(snap.endpoint || "—")]]
+    .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
+  $("#file-load").disabled = snap.mode !== "off";
+  $("#file-load").title = snap.mode !== "off" ? "Switch the controller off first" : "";
+}
+async function loadFile(file) {
+  try {
+    const r = await post("/api/live/file", { text: await file.text() });
+    if (r.endpoint) { $("#ep").value = r.endpoint; epTouched = true; }
+    modelId = r.model; hist = null; sigKey = ""; history.replaceState(null, "", `/live?model=${encodeURIComponent(r.model)}`);
+    await loadModels(); await poll(true); syncInputs(true);
+    toast(`Controller loaded, Off.${r.added ? " Model added to the saved models." : ""}`);
+  } catch (e) { toast(e.message); }
 }
 // ---------------------------------------------------------------- Transfer to process: review, then the checklist
 const KEPT = "Not changed: tags, smoothing, setpoints, MV/DV roles and Auto/Manual.";
@@ -408,7 +522,7 @@ async function review(id, arrived = false) {
   if (!r.exists) return doTransfer(id, true, `Tuning from Simulation testing: ${r.changes.length} settings.`);
   if (!r.changes.length) return doTransfer(id, false, "Live control already has Simulation testing's tuning.");
   const src = r.saved ? `saved ${r.saved.replace("T", " ").slice(0, 16)}` : "open now";
-  const show = v => v === null || v === undefined ? "none" : Number.isInteger(v) ? String(v) : esc(String(+(+v).toPrecision(6)));
+  const show = v => v === null || v === undefined ? "none" : typeof v === "string" ? esc(v) : Number.isInteger(v) ? String(v) : esc(String(+(+v).toPrecision(6)));
   dlg("Overwrite controller settings?", `<p>Live control already has settings for <b>${esc(r.model_name)}</b>. Simulation testing (${esc(src)}${r.same_model ? "" : `, model ${esc(r.from)}`}) changes ${r.changes.length}:</p>
     <div class="live-review"><table><thead><tr><th>Variable</th><th>Setting</th><th>Live control now</th><th>From Simulation testing</th></tr></thead><tbody>
     ${r.changes.map(c => `<tr><td class="var">${c.kind ? `<span class="mw-chart-tag">${c.kind}</span> ` : ""}${brk(c.var)}</td><td>${esc(c.field)}</td><td>${show(c.now)}</td><td class="new">${show(c.new)}</td></tr>`).join("")}
@@ -440,6 +554,8 @@ function goTo(id) {
 async function confirmStep(step) {
   try { await post("/api/live/confirm", { step }); await poll(); } catch (e) { toast(e.message); }
 }
+// tuning that did not come from Simulation testing is checked by eye, not reviewed against it
+const ownTuning = () => !!snap.source || liveOnly();
 const ACTION = {
   tuning: ["Review tuning", () => review(snap.model.id)],
   connect: ["Connect", () => { goTo("connect"); $("#go").focus(); }],
@@ -458,7 +574,7 @@ function renderChecklist() {
   if (key === ckKey) return;
   ckKey = key;
   $("#checklist").innerHTML = list.map(i => {
-    const now = i === cur, a = now && (i.id === "signals" && unmapped().length ? ["Map signals", () => goTo("signals")] : ACTION[i.id]);
+    const now = i === cur, a = now && (i.id === "signals" && unmapped().length ? ["Map signals", () => goTo("signals")] : i.id === "tuning" && ownTuning() ? ["Tuning checked"] : ACTION[i.id]);
     const blocked = now && i.id === "closed" && snap.mode !== "advisory";
     return `<li class="${i.done ? "done" : ""}${now ? " now" : ""}" data-id="${i.id}"><span class="tick" aria-hidden="true"></span>
       <span class="lbl"><a href="#" data-go="${i.id}">${esc(i.label)}</a><span class="sr">${i.done ? " (done)" : now ? " (next)" : ""}</span></span>
@@ -466,7 +582,7 @@ function renderChecklist() {
       ${a && !blocked ? `<button class="btn small ${i.id === "closed" ? "" : "primary"} act" type="button" data-act="${i.id}">${a[0]}</button>` : ""}</li>`;
   }).join("") + (list.every(i => i.done) ? `<li class="done-all"><span></span><span class="why">APC on: the controller writes the MVs every ${snap.Ts} s.</span></li>` : "");
   $$("#checklist [data-go]").forEach(a => a.onclick = e => { e.preventDefault(); goTo(a.dataset.go); });
-  $$("#checklist [data-act]").forEach(b => b.onclick = () => b.dataset.act === "signals" && unmapped().length ? goTo("signals") : ACTION[b.dataset.act][1]());
+  $$("#checklist [data-act]").forEach(b => b.onclick = () => b.dataset.act === "signals" && unmapped().length ? goTo("signals") : b.dataset.act === "tuning" && ownTuning() ? confirmStep("tuning") : ACTION[b.dataset.act][1]());
 }
 function renderStart() {
   const rows = snap.start;
@@ -489,13 +605,23 @@ function wire() {
   $("#from-sim").onclick = () => snap && review(snap.model.id);
   $("#track").onchange = e => update({ track: e.target.checked });
   $("#start-ok").onclick = () => confirmStep("start");
-  const wins = () => $("#windows").replaceChildren(...WINDOWS.map(([v, t]) => { const b = document.createElement("button"); b.textContent = t; b.classList.toggle("on", v === viewW); b.onclick = () => { viewW = v; wins(); if (snap) renderCharts(); }; return b; }));
-  wins();
+  showWindows();
+  $("#rate").replaceChildren(...RATES.map(v => new Option(rateText(v), String(v))));
+  $("#rate").onchange = async e => {
+    try { await post("/api/process/rate", { read_every_s: +e.target.value }); } catch (err) { toast(err.message); }
+    e.target.blur(); await pollProc();
+  };
   $$("#modes [data-mode]").forEach(b => b.onclick = () => setMode(b.dataset.mode));
   $("#model-select").onchange = e => useModel(e.target.value);
   for (const id of ["P", "M"]) $("#" + id).addEventListener("change", async () => {
     try { await post("/api/live/update", { P: +$("#P").value, M: +$("#M").value }); await poll(); } catch (e) { toast(e.message); syncInputs(true); }
   });
+  $("#file-save").addEventListener("click", e => { if ($("#file-save").getAttribute("aria-disabled") === "true") e.preventDefault(); });
+  $("#ctl-open").onclick = openList; $("#ctl-save").onclick = saveController; $("#ctl-start").onclick = startController;
+  $("#file-load").onclick = () => $("#file-in").click();
+  $("#file-in").onchange = async e => { const f = e.target.files[0]; e.target.value = ""; if (f) await loadFile(f); };
+  $("#est").onchange = async e => { const v = e.target.value; e.target.blur(); await update({ est: v || null }); };
+  wireFilterWindow("/api/live", (title, html) => { dlg(title, html); $("#mw-dialog").classList.add("wide"); });
   $("#show-steps").onclick = showSteps;
   $("#all-tags").onclick = showTags;
   $("#ep").value = (() => { try { return localStorage.getItem(EP_KEY) || DEFAULT_EP; } catch { return DEFAULT_EP; } })();
@@ -523,6 +649,7 @@ function wire() {
 
 async function init() {
   $("#mw-logo").innerHTML = LOGO; $("#site-nav").outerHTML = siteNav("live"); wireTheme(); wire();
+  if (liveOnly()) $(".mw-brand").href = "/live", $(".mw-brand").title = "";
   await pollProc(); setInterval(pollProc, 1000);
   try {
     await loadModels();
@@ -537,7 +664,9 @@ async function init() {
     else if (s.loaded) await poll(true);
     else if (s.last && models.some(m => m.id === s.last)) await useModel(s.last);
     else if (models.length) await useModel(models[0].id);
-    else render();
+    else { await poll(true); }
+    if (!want && proc?.status !== "connected" && (!snap || snap.mode === "off") && ctlList.length) openList();   // a fresh start: which controller?
+    if (snap?.endpoint && proc?.status === "disconnected" && !epTouched) { $("#ep").value = snap.endpoint; epTouched = true; }
   } catch (e) { toast(e.message); }
 }
 init();

@@ -4,8 +4,12 @@
 .live-conn input { width:100%; padding:5px 7px; background:var(--input-bg); border:1px solid var(--border-2); border-radius:5px; color:var(--text); font-family:var(--mono); font-size:12px; }
 .live-conn .sim-btn-row { margin-top:2px; }
 .live-conn .pr-status { font-size:12px; margin:0; }
+.live-rate { margin-top:6px; }
+#rate-note { margin:2px 0 0; min-height:2.6em; font-variant-numeric:tabular-nums; }
+#rate-note.warn { color:var(--warn); }
 
 .live-modes button { min-width:74px; }
+[data-live-only] .full-only { display:none; }
 .live-modes button.on[data-mode="advisory"] { background:var(--warn); border-color:var(--warn); color:#111; font-weight:600; }
 .live-modes button.on[data-mode="closed"] { background:var(--ok); border-color:var(--ok); color:#111; font-weight:600; }
 .live-modes button:disabled { opacity:.45; cursor:not-allowed; }
@@ -67,3 +71,14 @@
 .live-start-row { align-items:center; margin-top:6px; }
 .live-review th:nth-child(2), .live-review td:nth-child(2) { text-align:left; }
 .live-page [hidden] { display:none !important; }
+
+/* saved controllers */
+.live-ctl { display:flex; align-items:center; gap:6px; min-width:0; }
+.live-ctl-name { max-width:230px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; }
+.live-ctl-name[data-changed="1"]::after { content:" · changed"; color:var(--warn); font-weight:500; }
+.live-ctls { display:grid; gap:8px; margin:10px 0; }
+.live-ctl-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:8px; align-items:center; padding:10px 12px; border:1px solid var(--border); border-radius:7px; }
+.live-ctl-row b { display:block; font-size:14px; overflow-wrap:anywhere; } .live-ctl-row small { display:block; color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
+/* A narrower window: the toolbar takes a second row instead of cutting names and buttons */
+.live-view { display:flex; align-items:center; gap:9px; flex:none; }
+@media (max-width:1300px) { .sim-toolbar { flex-wrap:wrap; row-gap:5px; } .live-ctl, .live-modes { flex:none; } }

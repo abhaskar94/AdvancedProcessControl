@@ -21,8 +21,8 @@
       </section>
       <section class="card home-card stage" id="st-se" aria-labelledby="h-se">
         <h2 id="h-se">State estimation</h2>
-        <p>Soft sensors and state estimators.</p>
-        <dl class="home-status"><div><dt>Estimators</dt><dd>Not built yet</dd></div></dl>
+        <p>Kalman filters for saved models.</p>
+        <dl class="home-status" id="s-se"><div><dt>Filters</dt><dd>Checking…</dd></div></dl>
         <div class="home-actions"><a class="btn primary" href="/estimation">Open state estimation</a></div>
       </section>
     </div>
@@ -72,6 +72,10 @@ async function refresh() {
       ["Models", ms.models.length ? `${ms.models.length} saved` : "None saved"],
       ["Simulation", sim.loaded ? `${sim.running ? "Running" : "Paused"} · ${sim.mode === "closed" ? "closed loop" : "open loop"}` : "Not started"]]);
   } catch (e) { document.getElementById("s-si").innerHTML = rows([["Models", "Not available"]]); }
+  try {
+    const es = await (await fetch("/api/estimation/state")).json();
+    document.getElementById("s-se").innerHTML = rows([["Filters", es.estimators.length ? `${es.estimators.length} saved` : "None saved"]]);
+  } catch (e) { document.getElementById("s-se").innerHTML = rows([["Filters", "Not available"]]); }
   if (typeof layout === "function") layout();
 }
 refresh(); setInterval(refresh, 3000);
